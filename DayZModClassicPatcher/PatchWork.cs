@@ -58,11 +58,20 @@ namespace DayZModClassicPatcher
                 lines.Add(ReadAppId(layout.LaunchFolder()) == AppId
                     ? "steam_appid.txt is 224580, so the client matches DayZ servers."
                     : "steam_appid.txt is not 224580 yet. That is the usual cause of Session lost.");
+                lines.Add(SteamApiStatus(layout));
+                if (RootAddons(layout.Arrowhead) != null)
+                    lines.Add("Operation Arrowhead has an AddOns folder in the game root. That copy can get you kicked. Patch moves it aside.");
             }
 
+            lines.Add(SteamClientStatus(layout));
+            if (BetaSelected(layout))
+                lines.Add("A Steam beta branch is selected for Arma 2, Operation Arrowhead, or DayZ Mod. Set the betas tab to None.");
             lines.Add(HasProfile()
                 ? "An Arma 2 profile already exists."
                 : "Arma 2 has not been opened yet. Play opens it first so the profile can be created.");
+            lines.Add(HasOaProfile()
+                ? "Operation Arrowhead has been opened before."
+                : "Operation Arrowhead has not been opened yet. Play opens it once so BattlEye can install.");
             lines.Add(RuntimeInstalled(@"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\10.0\VC\VCRedist\x86")
                 ? "Visual C++ 2010 x86 is installed."
                 : "Visual C++ 2010 x86 is missing. Patch installs it.");
@@ -102,11 +111,13 @@ namespace DayZModClassicPatcher
 
             LinkSteamFolder(layout, log);
             layout = InstallLayout.Find();
+            EnsureSteamApi(layout, log);
             WriteAppId(layout.Arrowhead, log);
             if (!string.IsNullOrEmpty(layout.SteamDayzFolder) && Directory.Exists(layout.SteamDayzFolder))
                 WriteAppId(layout.SteamDayzFolder, log);
             WriteRegistry(layout, log);
             MoveCorepatch(layout, log);
+            MoveRootAddons(layout, log);
             InstallRuntimes(log);
             ApplyBattlEyeFix(layout, log);
             try
@@ -137,6 +148,22 @@ namespace DayZModClassicPatcher
                 {
                     FileName = arma2,
                     WorkingDirectory = layout.Arma2,
+                    Arguments = "-nosplash -skipIntro",
+                    UseShellExecute = true
+                });
+                return;
+            }
+
+            if (!HasOaProfile())
+            {
+                EnsureSteam(layout, log);
+                string oa = InstallLayout.FindFile(layout.Arrowhead, "ArmA2OA_BE.exe")
+                    ?? InstallLayout.FindFile(layout.Arrowhead, "ArmA2OA.exe");
+                log("Opening Operation Arrowhead so BattlEye can install. Reach the main menu, close the game, then press Play.");
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = oa,
+                    WorkingDirectory = layout.Arrowhead,
                     Arguments = "-nosplash -skipIntro",
                     UseShellExecute = true
                 });
@@ -657,19 +684,211 @@ namespace DayZModClassicPatcher
             return "-mod=" + string.Join(";", parts.ToArray());
         }
 
+        static void EnsureSteamApi(InstallLayout layout, Action<string> log)
+        {
+            string source = InstallLayout.FindFile(layout.Arrowhead, "steam_api.dll");
+            if (source == null && layout.Arma2 != null)
+                source = InstallLayout.FindFile(layout.Arma2, "steam_api.dll");
+            if (source == null)
+            {
+                log("steam_api.dll is missing. Verify Operation Arrowhead in Steam. This game does not use a file named steam32.dll.");
+                return;
+            }
+
+            var folders = new List<string>();
+            if (!string.IsNullOrEmpty(layout.Arrowhead))
+                folders.Add(layout.Arrowhead);
+            if (!string.IsNullOrEmpty(layout.SteamDayzFolder) && Directory.Exists(layout.SteamDayzFolder))
+                folders.Add(layout.SteamDayzFolder);
+            foreach (string folder in folders)
+            {
+                if (InstallLayout.HasFile(folder, "steam_api.dll"))
+                    continue;
+                if (SamePath(folder, Path.GetDirectoryName(source)))
+                    continue;
+                File.Copy(source, Path.Combine(folder, "steam_api.dll"), false);
+                log("Copied steam_api.dll into " + folder + ". That is the 32-bit library the game uses to reach Steam.");
+            }
+        }
+
+        static string SteamApiStatus(InstallLayout layout)
+        {
+            string launch = layout.LaunchFolder();
+            if (InstallLayout.HasFile(launch, "steam_api.dll"))
+                return "steam_api.dll is in the launch folder. That 32-bit library talks to Steam. This game does not use steam32.dll.";
+            if (InstallLayout.HasFile(layout.Arrowhead, "steam_api.dll"))
+                return "steam_api.dll is missing from the folder Steam launches. Patch copies it from Operation Arrowhead.";
+            return "steam_api.dll is missing. Verify Operation Arrowhead in Steam. Do not download a replacement named steam32.dll.";
+        }
+
+        static string SteamClientStatus(InstallLayout layout)
+        {
+            string client = SteamClientPath(layout);
+            if (client != null && File.Exists(client))
+                return "Steam's 32-bit steamclient.dll is installed. Play waits for Steam to publish that path.";
+            return "Steam's 32-bit steamclient.dll is missing. Restart Steam, or reinstall the Steam client. The game cannot use steamclient64.dll.";
+        }
+
+        static string SteamClientPath(InstallLayout layout)
+        {
+            if (string.IsNullOrEmpty(layout.SteamExe))
+                return null;
+            return Path.Combine(Path.GetDirectoryName(layout.SteamExe), "steamclient.dll");
+        }
+
+        static void MoveRootAddons(InstallLayout layout, Action<string> log)
+        {
+            string addons = RootAddons(layout.Arrowhead);
+            if (addons == null)
+                return;
+            try
+            {
+                string backup = Path.Combine(layout.Arrowhead, "dayzmod-patcher-backup", Path.GetFileName(addons));
+                if (Directory.Exists(backup))
+                    backup = backup + "-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+                Directory.CreateDirectory(Path.GetDirectoryName(backup));
+                Directory.Move(addons, backup);
+                log("Moved the extra AddOns folder out of Operation Arrowhead. It is in dayzmod-patcher-backup.");
+            }
+            catch (Exception ex)
+            {
+                log("Could not move the extra AddOns folder: " + ex.Message);
+            }
+        }
+
+        static string RootAddons(string arrowhead)
+        {
+            if (string.IsNullOrEmpty(arrowhead) || !Directory.Exists(arrowhead))
+                return null;
+            foreach (string dir in Directory.GetDirectories(arrowhead))
+            {
+                if (string.Equals(Path.GetFileName(dir), "AddOns", StringComparison.OrdinalIgnoreCase))
+                    return dir;
+            }
+            return null;
+        }
+
+        static bool BetaSelected(InstallLayout layout)
+        {
+            string[] apps = { "33910", "33930", "224580" };
+            foreach (string app in apps)
+            {
+                if (BetaKey(layout, app))
+                    return true;
+            }
+            return false;
+        }
+
+        static bool BetaKey(InstallLayout layout, string appId)
+        {
+            foreach (string library in layout.Libraries)
+            {
+                string acf = Path.Combine(library, "steamapps", "appmanifest_" + appId + ".acf");
+                if (!File.Exists(acf))
+                    continue;
+                string text;
+                try { text = File.ReadAllText(acf); }
+                catch (Exception) { return false; }
+                int key = text.IndexOf("BetaKey", StringComparison.OrdinalIgnoreCase);
+                if (key < 0)
+                    return false;
+                int keyEnd = text.IndexOf('"', key);
+                if (keyEnd < 0)
+                    return false;
+                int valueStart = text.IndexOf('"', keyEnd + 1);
+                if (valueStart < 0)
+                    return false;
+                int valueEnd = text.IndexOf('"', valueStart + 1);
+                if (valueEnd < 0)
+                    return false;
+                string value = text.Substring(valueStart + 1, valueEnd - valueStart - 1).Trim();
+                if (value.Length == 0)
+                    return false;
+                if (value.Equals("public", StringComparison.OrdinalIgnoreCase)
+                    || value.Equals("none", StringComparison.OrdinalIgnoreCase)
+                    || value.Equals("default", StringComparison.OrdinalIgnoreCase))
+                    return false;
+                return true;
+            }
+            return false;
+        }
+
         static void EnsureSteam(InstallLayout layout, Action<string> log)
         {
-            if (Process.GetProcessesByName("steam").Length > 0 || string.IsNullOrEmpty(layout.SteamExe))
-                return;
-            log("Starting Steam.");
-            Process.Start(new ProcessStartInfo
+            if (Process.GetProcessesByName("steam").Length == 0 && !string.IsNullOrEmpty(layout.SteamExe))
             {
-                FileName = layout.SteamExe,
-                UseShellExecute = true
-            });
+                log("Starting Steam.");
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = layout.SteamExe,
+                    UseShellExecute = true
+                });
+            }
+
+            bool logged = false;
             var wait = Stopwatch.StartNew();
-            while (wait.Elapsed.TotalSeconds < 25 && Process.GetProcessesByName("steam").Length == 0)
+            while (wait.Elapsed.TotalSeconds < 40)
+            {
+                if (RepairSteamClientDll(layout) && !logged)
+                {
+                    logged = true;
+                    log("Pointed Steam's 32-bit library entry at steamclient.dll.");
+                }
+                if (SteamClientReady())
+                    return;
                 System.Threading.Thread.Sleep(500);
+            }
+            log("Steam did not publish its 32-bit steamclient.dll. If the game drops with Session lost, wait for Steam to finish opening and press Play again.");
+        }
+
+        static bool RepairSteamClientDll(InstallLayout layout)
+        {
+            string client = SteamClientPath(layout);
+            if (client == null || !File.Exists(client))
+                return false;
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Valve\Steam\ActiveProcess"))
+                {
+                    if (key == null)
+                        return false;
+                    string current = key.GetValue("SteamClientDll") as string;
+                    if (!string.IsNullOrEmpty(current) && File.Exists(current)
+                        && current.IndexOf("steamclient64", StringComparison.OrdinalIgnoreCase) < 0)
+                        return false;
+                    key.SetValue("SteamClientDll", client);
+                    return true;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        static bool SteamClientReady()
+        {
+            if (Process.GetProcessesByName("steam").Length == 0)
+                return false;
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam\ActiveProcess"))
+                {
+                    if (key == null)
+                        return false;
+                    object pidValue = key.GetValue("pid");
+                    int pid = pidValue is int ? (int)pidValue : 0;
+                    if (pid <= 0)
+                        return false;
+                    string dll = key.GetValue("SteamClientDll") as string;
+                    return !string.IsNullOrEmpty(dll) && File.Exists(dll)
+                        && dll.IndexOf("steamclient64", StringComparison.OrdinalIgnoreCase) < 0;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         static bool HasProfile()
@@ -677,6 +896,19 @@ namespace DayZModClassicPatcher
             string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             return Directory.Exists(Path.Combine(docs, "ArmA 2"))
                 || Directory.Exists(Path.Combine(docs, "ArmA 2 Other Profiles"));
+        }
+
+        static bool HasOaProfile()
+        {
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string[] names = { "ArmA 2 OA", "Arma 2 OA", "ArmA 2 Operation Arrowhead" };
+            foreach (string name in names)
+            {
+                if (Directory.Exists(Path.Combine(docs, name)) || Directory.Exists(Path.Combine(local, name)))
+                    return true;
+            }
+            return false;
         }
 
         static int WindowsBuild()
