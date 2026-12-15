@@ -13,6 +13,7 @@ namespace DayZModClassicPatcher
     {
         const string AppId = "224580";
         const string Wiki = "https://community.bistudio.com/wiki/Arma_2:_Operation_Arrowhead:_Windows_10/11_Installation";
+        const string BattlEyeFixUrl = "https://community.bistudio.com/wikidata/external-data/arma2oa/arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z";
         static readonly Encoding PlainText = new UTF8Encoding(false);
 
         static readonly string[] FixNames =
@@ -86,7 +87,7 @@ namespace DayZModClassicPatcher
             if (build >= 26100)
             {
                 lines.Add(FindFixArchive() == null
-                    ? "Windows 11 24H2 needs Bohemia's BattlEye fix. Download it from the wiki link, put the .7z next to this program, then press Patch."
+                    ? "Windows 11 needs Bohemia's BattlEye fix. Patch downloads it from the Bohemia wiki."
                     : "Bohemia's Windows 11 BattlEye fix is ready to apply.");
             }
             else
@@ -487,19 +488,16 @@ namespace DayZModClassicPatcher
             string archive = FindFixArchive();
             if (archive == null)
             {
-                log("Windows 11 24H2 needs Bohemia's file BE_A2OA_v164_2024_Windows11_fix_v2.7z.");
-                log("Download it from " + Wiki);
-                log("Put the .7z next to this program, or in Downloads, then press Patch again.");
+                archive = DownloadBattlEyeFix(log);
+            }
+            if (archive == null)
+            {
+                log("Bohemia's Windows 11 BattlEye fix could not be downloaded.");
+                log("The page is " + Wiki);
                 return;
             }
 
             string game = layout.LaunchFolder() ?? layout.Arrowhead;
-            string uninstall = Path.Combine(game, "BattlEye", "Uninstall_BattlEye.bat");
-            if (File.Exists(uninstall))
-            {
-                log("Removing the current BattlEye install.");
-                Run(uninstall, "", Path.GetDirectoryName(uninstall), 120000, true);
-            }
 
             string extract = Path.Combine(CacheFolder(), "battleye-fix");
             if (Directory.Exists(extract))
@@ -571,6 +569,28 @@ namespace DayZModClassicPatcher
             {
                 if (string.Equals(Path.GetFileName(dir), name, StringComparison.OrdinalIgnoreCase))
                     return dir;
+            }
+            return null;
+        }
+
+        static string DownloadBattlEyeFix(Action<string> log)
+        {
+            string dest = Path.Combine(CacheFolder(), "arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z");
+            try
+            {
+                if (!File.Exists(dest) || new FileInfo(dest).Length < 1000000)
+                {
+                    log("Downloading Bohemia's Windows 11 BattlEye fix.");
+                    Download(BattlEyeFixUrl, dest, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
+                }
+                if (File.Exists(dest) && new FileInfo(dest).Length > 1000000)
+                    return dest;
+            }
+            catch (Exception ex)
+            {
+                log("Could not download the BattlEye fix: " + ex.Message);
+                try { if (File.Exists(dest)) File.Delete(dest); }
+                catch (Exception) { }
             }
             return null;
         }
@@ -939,10 +959,15 @@ namespace DayZModClassicPatcher
 
         static void Download(string url, string destination)
         {
+            Download(url, destination, "DayZModClassicPatcher");
+        }
+
+        static void Download(string url, string destination, string userAgent)
+        {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             using (var client = new WebClient())
             {
-                client.Headers["User-Agent"] = "DayZModClassicPatcher";
+                client.Headers["User-Agent"] = userAgent;
                 client.DownloadFile(url, destination);
             }
         }
