@@ -1,0 +1,768 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32;
+
+namespace DayZModClassicPatcher
+{
+    internal static class PatchWork
+    {
+        const string AppId = "224580";
+        const string Wiki = "https://community.bistudio.com/wiki/Arma_2:_Operation_Arrowhead:_Windows_10/11_Installation";
+        static readonly Encoding PlainText = new UTF8Encoding(false);
+
+        static readonly string[] FixNames =
+        {
+            "BE_A2OA_v164_2024_Windows11_fix_v2.7z",
+            "arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z",
+            "BE_A2OA_v164_2024_Windows11_fix.7z"
+        };
+
+        public static List<string> Check()
+        {
+            var lines = new List<string>();
+            InstallLayout layout = InstallLayout.Find();
+            lines.Add(layout.SteamExe == null
+                ? "Steam was not found."
+                : "Steam: " + layout.SteamExe);
+            lines.Add(layout.Arma2 == null
+                ? "Arma 2 is not installed. Install app 33910 in Steam, then press Check."
+                : "Arma 2: " + layout.Arma2);
+            lines.Add(layout.Arrowhead == null
+                ? "Operation Arrowhead is not installed. Install app 33930 in Steam, then press Check."
+                : "Operation Arrowhead: " + layout.Arrowhead);
+
+            if (layout.Arrowhead != null && !string.IsNullOrEmpty(layout.SteamDayzFolder)
+                && !SamePath(layout.Arrowhead, layout.SteamDayzFolder))
+            {
+                if (!Directory.Exists(layout.SteamDayzFolder))
+                    lines.Add("Steam looks for a second folder named Arma 2 Operation Arrowhead 224580. Patch links it to the real game.");
+                else if (InstallLayout.IsReparsePoint(layout.SteamDayzFolder))
+                    lines.Add("Steam's DayZ folder is linked to Operation Arrowhead.");
+                else if (InstallLayout.HasFile(layout.SteamDayzFolder, "ArmA2OA_BE.exe") || InstallLayout.HasFile(layout.SteamDayzFolder, "ArmA2OA.exe"))
+                    lines.Add("Steam's DayZ folder is a separate copy of the game.");
+                else
+                    lines.Add("Steam's DayZ folder has no game executable. Patch links it to the real game.");
+            }
+
+            if (layout.Arrowhead != null)
+            {
+                string token = InstallLayout.DayzToken(layout.Arrowhead) ?? InstallLayout.DayzToken(layout.SteamDayzFolder);
+                lines.Add(token == null
+                    ? "The DayZ mod folder is missing. Install the free Arma 2 DayZ Mod (app 224580) in Steam."
+                    : "DayZ mod folder " + token + " is present.");
+                lines.Add(ReadAppId(layout.LaunchFolder()) == AppId
+                    ? "steam_appid.txt is 224580, so the client matches DayZ servers."
+                    : "steam_appid.txt is not 224580 yet. That is the usual cause of Session lost.");
+            }
+
+            lines.Add(HasProfile()
+                ? "An Arma 2 profile already exists."
+                : "Arma 2 has not been opened yet. Play opens it first so the profile can be created.");
+            lines.Add(RuntimeInstalled(@"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\10.0\VC\VCRedist\x86")
+                ? "Visual C++ 2010 x86 is installed."
+                : "Visual C++ 2010 x86 is missing. Patch installs it.");
+            lines.Add(RuntimeInstalled(@"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86")
+                ? "Visual C++ 2015-2022 x86 is installed."
+                : "Visual C++ 2015-2022 x86 is missing. Patch installs it.");
+            lines.Add(PlentyOfMemory()
+                ? "Play asks the game to use 2047 MB, the most this 32-bit engine allows."
+                : "This PC has under 4 GB of memory, so the game keeps its automatic memory limit.");
+
+            int build = WindowsBuild();
+            if (build >= 26100)
+            {
+                lines.Add(FindFixArchive() == null
+                    ? "Windows 11 24H2 needs Bohemia's BattlEye fix. Download it from the wiki link, put the .7z next to this program, then press Patch."
+                    : "Bohemia's Windows 11 BattlEye fix is ready to apply.");
+            }
+            else
+            {
+                lines.Add("This Windows build does not need the 24H2 BattlEye fix.");
+            }
+
+            if (CorepatchFiles(layout).Count > 0)
+                lines.Add("Old corepatch files are still in the game. They can get you kicked. Patch moves them aside.");
+
+            return lines;
+        }
+
+        public static void Patch(Action<string> log)
+        {
+            InstallLayout layout = InstallLayout.Find();
+            if (layout.Arrowhead == null)
+            {
+                log("Install Arma 2: Operation Arrowhead in Steam first.");
+                return;
+            }
+
+            LinkSteamFolder(layout, log);
+            layout = InstallLayout.Find();
+            WriteAppId(layout.Arrowhead, log);
+            if (!string.IsNullOrEmpty(layout.SteamDayzFolder) && Directory.Exists(layout.SteamDayzFolder))
+                WriteAppId(layout.SteamDayzFolder, log);
+            WriteRegistry(layout, log);
+            MoveCorepatch(layout, log);
+            InstallRuntimes(log);
+            ApplyBattlEyeFix(layout, log);
+            try
+            {
+                WriteLauncher(layout, log);
+            }
+            catch (Exception ex)
+            {
+                log("Could not create the desktop shortcut: " + ex.Message);
+            }
+            log("Patch finished.");
+        }
+
+        public static void Play(Action<string> log)
+        {
+            InstallLayout layout = InstallLayout.Find();
+            if (layout.Arma2 == null || layout.Arrowhead == null)
+            {
+                log("Install Arma 2 and Operation Arrowhead in Steam first.");
+                return;
+            }
+
+            if (!HasProfile())
+            {
+                string arma2 = InstallLayout.FindFile(layout.Arma2, "arma2.exe");
+                log("Opening Arma 2 so it can create your profile. Reach the main menu, close the game, then press Play.");
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = arma2,
+                    WorkingDirectory = layout.Arma2,
+                    Arguments = "-nosplash -skipIntro",
+                    UseShellExecute = true
+                });
+                return;
+            }
+
+            EnsureSteam(layout, log);
+            string folder = layout.LaunchFolder();
+            string exe = InstallLayout.FindFile(folder, "ArmA2OA_BE.exe") ?? InstallLayout.FindFile(folder, "ArmA2OA.exe");
+            if (exe == null)
+            {
+                log("The game executable is still missing. Press Patch.");
+                return;
+            }
+
+            string args = ClientArguments(layout);
+            log(PlentyOfMemory()
+                ? "Starting DayZ Mod with a 2047 MB memory limit. The first menu can stay black for a few minutes. Leave the window open."
+                : "Starting DayZ Mod. The first menu can stay black for a few minutes. Leave the window open.");
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = exe,
+                WorkingDirectory = folder,
+                Arguments = args,
+                UseShellExecute = true
+            });
+        }
+
+        static void LinkSteamFolder(InstallLayout layout, Action<string> log)
+        {
+            string steamDayz = layout.SteamDayzFolder;
+            if (string.IsNullOrEmpty(steamDayz) || SamePath(steamDayz, layout.Arrowhead))
+            {
+                log("The game is already in the folder Steam expects.");
+                return;
+            }
+
+            if (!Directory.Exists(steamDayz))
+            {
+                CreateJunction(steamDayz, layout.Arrowhead, log);
+                return;
+            }
+
+            if (InstallLayout.IsReparsePoint(steamDayz))
+            {
+                log("Steam's DayZ folder is already linked.");
+                return;
+            }
+
+            if (InstallLayout.HasFile(steamDayz, "ArmA2OA.exe") || InstallLayout.HasFile(steamDayz, "ArmA2OA_BE.exe"))
+            {
+                log("Steam's DayZ folder already contains the game, so it was left as its own copy.");
+                return;
+            }
+
+            log("Moving DayZ files into Operation Arrowhead.");
+            try
+            {
+                MergeInto(steamDayz, layout.Arrowhead);
+            }
+            catch (Exception ex)
+            {
+                log("Could not move every file: " + ex.Message);
+            }
+
+            string leftover = Path.Combine(Path.GetDirectoryName(steamDayz), "Arma 2 Operation Arrowhead 224580 leftover");
+            if (Directory.Exists(leftover))
+                log("Files that were already in both folders were moved to " + leftover);
+
+            if (Directory.GetFileSystemEntries(steamDayz).Length == 0)
+            {
+                Directory.Delete(steamDayz);
+                CreateJunction(steamDayz, layout.Arrowhead, log);
+                return;
+            }
+
+            log("Linking was not possible, so the game files are being copied into Steam's DayZ folder. This can take a while.");
+            int code = Run("robocopy", "\"" + layout.Arrowhead + "\" \"" + steamDayz + "\" /E /XO /R:1 /W:1 /NFL /NDL /NJH /NJS", null, -1);
+            if (code >= 8)
+                log("Copying the game finished with robocopy code " + code + ".");
+            else
+                log("Steam's DayZ folder now contains the game.");
+        }
+
+        static void MergeInto(string source, string destination)
+        {
+            foreach (string entry in Directory.GetFileSystemEntries(source))
+            {
+                string name = Path.GetFileName(entry);
+                string target = Path.Combine(destination, name);
+                if (!File.Exists(target) && !Directory.Exists(target))
+                {
+                    MoveEntry(entry, target);
+                    continue;
+                }
+
+                bool sourceDir = Directory.Exists(entry) && !InstallLayout.IsReparsePoint(entry);
+                bool targetDir = Directory.Exists(target);
+                if (sourceDir && targetDir && FileCount(entry) > FileCount(target))
+                {
+                    string backup = target + ".bak-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+                    MoveEntry(target, backup);
+                    MoveEntry(entry, target);
+                    continue;
+                }
+
+                string leftover = Path.Combine(Path.GetDirectoryName(source), "Arma 2 Operation Arrowhead 224580 leftover");
+                Directory.CreateDirectory(leftover);
+                string parked = Path.Combine(leftover, name);
+                if (File.Exists(parked) || Directory.Exists(parked))
+                    parked = parked + "-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+                MoveEntry(entry, parked);
+            }
+        }
+
+        static void MoveEntry(string source, string destination)
+        {
+            if ((File.GetAttributes(source) & FileAttributes.Directory) != 0)
+                Directory.Move(source, destination);
+            else
+                File.Move(source, destination);
+        }
+
+        static int FileCount(string folder)
+        {
+            try
+            {
+                return Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Length;
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
+
+        static void CreateJunction(string link, string target, Action<string> log)
+        {
+            int code = Run("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"");
+            if (code == 0 && InstallLayout.IsReparsePoint(link))
+                log("Linked Steam's DayZ folder to Operation Arrowhead.");
+            else
+                log("Could not link the DayZ folder (mklink code " + code + ").");
+        }
+
+        static void WriteAppId(string folder, Action<string> log)
+        {
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+                return;
+            string path = Path.Combine(folder, "steam_appid.txt");
+            string current = "";
+            if (File.Exists(path))
+            {
+                try { current = File.ReadAllText(path).Trim(); }
+                catch (Exception) { current = ""; }
+            }
+            if (current == AppId)
+                return;
+            if (current.Length > 0)
+            {
+                try { File.Copy(path, path + ".bak", true); }
+                catch (Exception) { }
+            }
+            File.WriteAllText(path, AppId, PlainText);
+            log("Wrote steam_appid.txt 224580 in " + folder);
+        }
+
+        static string ReadAppId(string folder)
+        {
+            if (string.IsNullOrEmpty(folder))
+                return "";
+            string path = Path.Combine(folder, "steam_appid.txt");
+            if (!File.Exists(path))
+                return "";
+            try { return File.ReadAllText(path).Trim(); }
+            catch (Exception) { return ""; }
+        }
+
+        static void WriteRegistry(InstallLayout layout, Action<string> log)
+        {
+            try
+            {
+                if (layout.Arma2 != null)
+                    WriteMain("ArmA 2", layout.Arma2);
+                WriteMain("ArmA 2 OA", layout.Arrowhead);
+                log("Pointed the game's registry entries at the local installs.");
+            }
+            catch (Exception ex)
+            {
+                log("Could not write the game registry entries: " + ex.Message);
+            }
+        }
+
+        static void WriteMain(string name, string path)
+        {
+            using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\WOW6432Node\Bohemia Interactive Studio\" + name))
+            {
+                if (key != null)
+                    key.SetValue("MAIN", path);
+            }
+        }
+
+        static void MoveCorepatch(InstallLayout layout, Action<string> log)
+        {
+            foreach (string file in CorepatchFiles(layout))
+            {
+                try
+                {
+                string root = IsUnder(file, layout.Arma2) ? layout.Arma2 : layout.Arrowhead;
+                    string relative = file.Substring(root.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    string backup = Path.Combine(root, "dayzmod-patcher-backup", relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(backup));
+                    if (File.Exists(backup))
+                        backup = backup + ".bak";
+                    File.Move(file, backup);
+                    log("Moved " + relative + " out of the game. It is in dayzmod-patcher-backup.");
+                }
+                catch (Exception ex)
+                {
+                    log("Could not move " + file + ": " + ex.Message);
+                }
+            }
+        }
+
+        static List<string> CorepatchFiles(InstallLayout layout)
+        {
+            var files = new List<string>();
+            AddIfExists(files, layout.Arma2, Path.Combine("Addons", "corepatch_a2.pbo"));
+            AddIfExists(files, layout.Arma2, Path.Combine("Addons", "corepatch_a2.pbo.bi.bisign"));
+            AddIfExists(files, layout.Arma2, Path.Combine("Addons", "corepatch_a2.pbo.bi2.bisign"));
+            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch.pbo"));
+            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch.pbo.bi.bisign"));
+            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch.pbo.bi2.bisign"));
+            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch2.pbo"));
+            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch2.pbo.bi.bisign"));
+            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch2.pbo.bi2.bisign"));
+            return files;
+        }
+
+        static void AddIfExists(List<string> files, string root, string relative)
+        {
+            if (string.IsNullOrEmpty(root))
+                return;
+            string path = Path.Combine(root, relative);
+            if (File.Exists(path))
+                files.Add(path);
+        }
+
+        static void InstallRuntimes(Action<string> log)
+        {
+            InstallRuntime(
+                log,
+                "Visual C++ 2010 x86",
+                @"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\10.0\VC\VCRedist\x86",
+                "https://download.microsoft.com/download/C/6/D/C6D0FD4E-9E53-4897-9B91-836EBA2AACD3/vcredist_x86.exe",
+                "vcredist_2010_x86.exe",
+                "/q /norestart");
+            InstallRuntime(
+                log,
+                "Visual C++ 2015-2022 x86",
+                @"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86",
+                "https://aka.ms/vs/17/release/vc_redist.x86.exe",
+                "vc_redist.x86.exe",
+                "/install /quiet /norestart");
+        }
+
+        static void InstallRuntime(Action<string> log, string name, string registry, string url, string fileName, string arguments)
+        {
+            if (RuntimeInstalled(registry))
+            {
+                log(name + " is already installed.");
+                return;
+            }
+            string folder = CacheFolder();
+            string file = Path.Combine(folder, fileName);
+            try
+            {
+                if (!File.Exists(file))
+                {
+                    log("Downloading " + name + ".");
+                    Download(url, file);
+                }
+                log("Installing " + name + ".");
+                int code = Run(file, arguments, null, 300000);
+                if (code == 0 || code == 1638 || code == 3010 || code == 5100)
+                    log(name + " is installed.");
+                else
+                    log(name + " installer returned code " + code + ".");
+            }
+            catch (Exception ex)
+            {
+                log("Could not install " + name + ": " + ex.Message);
+            }
+        }
+
+        static bool RuntimeInstalled(string subkey)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(subkey))
+                {
+                    if (key == null)
+                        return false;
+                    object value = key.GetValue("Installed");
+                    return value is int && (int)value == 1;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        static void ApplyBattlEyeFix(InstallLayout layout, Action<string> log)
+        {
+            if (WindowsBuild() < 26100)
+            {
+                log("This Windows build does not need the 24H2 BattlEye fix.");
+                return;
+            }
+
+            string archive = FindFixArchive();
+            if (archive == null)
+            {
+                log("Windows 11 24H2 needs Bohemia's file BE_A2OA_v164_2024_Windows11_fix_v2.7z.");
+                log("Download it from " + Wiki);
+                log("Put the .7z next to this program, or in Downloads, then press Patch again.");
+                return;
+            }
+
+            string game = layout.LaunchFolder() ?? layout.Arrowhead;
+            string uninstall = Path.Combine(game, "BattlEye", "Uninstall_BattlEye.bat");
+            if (File.Exists(uninstall))
+            {
+                log("Removing the current BattlEye install.");
+                Run(uninstall, "", Path.GetDirectoryName(uninstall), 120000, true);
+            }
+
+            string extract = Path.Combine(CacheFolder(), "battleye-fix");
+            if (Directory.Exists(extract))
+                Directory.Delete(extract, true);
+            Directory.CreateDirectory(extract);
+            string seven = EnsureSevenZip(log);
+            log("Extracting the BattlEye fix.");
+            int code = Run(seven, "x -y -o\"" + extract + "\" \"" + archive + "\"");
+            if (code != 0)
+            {
+                log("7-Zip could not open the BattlEye archive (code " + code + ").");
+                return;
+            }
+
+            string battlEye = FindNamedDirectory(extract, "BattlEye");
+            if (battlEye == null)
+            {
+                log("The archive does not contain a BattlEye folder.");
+                return;
+            }
+
+            string sourceGame = Path.GetDirectoryName(battlEye);
+            CopyBattlEye(battlEye, Path.Combine(game, "BattlEye"), log);
+            foreach (string exe in Directory.GetFiles(sourceGame, "*.exe"))
+            {
+                if (Path.GetFileName(exe).IndexOf("BE", StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                string dest = Path.Combine(game, Path.GetFileName(exe));
+                if (File.Exists(dest))
+                {
+                    string backup = dest + ".before-win11-fix";
+                    if (!File.Exists(backup))
+                        File.Copy(dest, backup);
+                }
+                File.Copy(exe, dest, true);
+                log("Replaced " + Path.GetFileName(exe) + ". The previous file is saved beside it.");
+            }
+
+            string install = Path.Combine(game, "BattlEye", "Install_BattlEye.bat");
+            if (File.Exists(install))
+            {
+                log("Installing BattlEye.");
+                Run(install, "", Path.GetDirectoryName(install), 120000, true);
+            }
+            log("Windows 11 BattlEye fix applied.");
+        }
+
+        static void CopyBattlEye(string source, string destination, Action<string> log)
+        {
+            Directory.CreateDirectory(destination);
+            foreach (string dir in Directory.GetDirectories(source, "*", SearchOption.AllDirectories))
+            {
+                string relative = dir.Substring(source.Length).TrimStart(Path.DirectorySeparatorChar);
+                Directory.CreateDirectory(Path.Combine(destination, relative));
+            }
+            foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+            {
+                string relative = file.Substring(source.Length).TrimStart(Path.DirectorySeparatorChar);
+                string dest = Path.Combine(destination, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                File.Copy(file, dest, true);
+            }
+            log("Updated the BattlEye folder.");
+        }
+
+        static string FindNamedDirectory(string root, string name)
+        {
+            foreach (string dir in Directory.GetDirectories(root, "*", SearchOption.AllDirectories))
+            {
+                if (string.Equals(Path.GetFileName(dir), name, StringComparison.OrdinalIgnoreCase))
+                    return dir;
+            }
+            return null;
+        }
+
+        static string FindFixArchive()
+        {
+            var places = new List<string>();
+            places.Add(AppDomain.CurrentDomain.BaseDirectory);
+            string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            places.Add(downloads);
+            foreach (string place in places)
+            {
+                foreach (string name in FixNames)
+                {
+                    string path = Path.Combine(place, name);
+                    if (File.Exists(path))
+                        return path;
+                }
+            }
+            return null;
+        }
+
+        static string EnsureSevenZip(Action<string> log)
+        {
+            string file = Path.Combine(CacheFolder(), "7zr.exe");
+            if (File.Exists(file))
+                return file;
+            log("Downloading 7-Zip.");
+            Download("https://www.7-zip.org/a/7zr.exe", file);
+            return file;
+        }
+
+        static void WriteLauncher(InstallLayout layout, Action<string> log)
+        {
+            string folder = layout.LaunchFolder() ?? layout.Arrowhead;
+            string cmdPath = Path.Combine(folder, "DayZ Mod.cmd");
+            string cmd = "@echo off\r\n"
+                + "cd /d \"%~dp0\"\r\n"
+                + "start \"\" \"%~dp0ArmA2OA_BE.exe\" " + ClientArguments(layout) + "\r\n";
+            File.WriteAllText(cmdPath, cmd, PlainText);
+
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string shortcut = Path.Combine(desktop, "DayZ Mod.lnk");
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            object shell = Activator.CreateInstance(shellType);
+            object link = shellType.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { shortcut });
+            Type linkType = link.GetType();
+            linkType.InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { cmdPath });
+            linkType.InvokeMember("WorkingDirectory", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { folder });
+            linkType.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { "DayZ Mod" });
+            string icon = InstallLayout.FindFile(folder, "ArmA2OA.exe");
+            if (icon != null)
+                linkType.InvokeMember("IconLocation", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { icon + ",0" });
+            linkType.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
+            log(PlentyOfMemory()
+                ? "Created a DayZ Mod shortcut on the desktop. It asks the game to use 2047 MB."
+                : "Created a DayZ Mod shortcut on the desktop.");
+        }
+
+        static string ClientArguments(InstallLayout layout)
+        {
+            string args = "0 0 \"" + ModArgument(layout) + "\" -nosplash -skipIntro";
+            if (PlentyOfMemory())
+                args += " -maxMem=2047";
+            return args;
+        }
+
+        static bool PlentyOfMemory()
+        {
+            try
+            {
+                var status = new MemoryStatusEx();
+                status.dwLength = (uint)Marshal.SizeOf(typeof(MemoryStatusEx));
+                if (!GlobalMemoryStatusEx(ref status))
+                    return true;
+                return status.ullTotalPhys >= 4ul * 1024ul * 1024ul * 1024ul;
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MemoryStatusEx
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
+
+        static string ModArgument(InstallLayout layout)
+        {
+            string folder = layout.LaunchFolder() ?? layout.Arrowhead;
+            string token = InstallLayout.DayzToken(folder) ?? InstallLayout.DayzToken(layout.Arrowhead) ?? "@dayz";
+            var parts = new List<string>();
+            if (!string.IsNullOrEmpty(layout.Arma2))
+                parts.Add(layout.Arma2);
+            parts.Add("Expansion");
+            parts.Add("ca");
+            parts.Add(token);
+            return "-mod=" + string.Join(";", parts.ToArray());
+        }
+
+        static void EnsureSteam(InstallLayout layout, Action<string> log)
+        {
+            if (Process.GetProcessesByName("steam").Length > 0 || string.IsNullOrEmpty(layout.SteamExe))
+                return;
+            log("Starting Steam.");
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = layout.SteamExe,
+                UseShellExecute = true
+            });
+            var wait = Stopwatch.StartNew();
+            while (wait.Elapsed.TotalSeconds < 25 && Process.GetProcessesByName("steam").Length == 0)
+                System.Threading.Thread.Sleep(500);
+        }
+
+        static bool HasProfile()
+        {
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            return Directory.Exists(Path.Combine(docs, "ArmA 2"))
+                || Directory.Exists(Path.Combine(docs, "ArmA 2 Other Profiles"));
+        }
+
+        static int WindowsBuild()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    if (key == null)
+                        return 0;
+                    int build;
+                    int.TryParse(Convert.ToString(key.GetValue("CurrentBuild")), out build);
+                    return build;
+                }
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
+
+        static string CacheFolder()
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DayZModClassicPatcher");
+            Directory.CreateDirectory(folder);
+            return folder;
+        }
+
+        static void Download(string url, string destination)
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            using (var client = new WebClient())
+            {
+                client.Headers["User-Agent"] = "DayZModClassicPatcher";
+                client.DownloadFile(url, destination);
+            }
+        }
+
+        static bool IsUnder(string path, string root)
+        {
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(root))
+                return false;
+            string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string fullPath = Path.GetFullPath(path);
+            return fullPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static int Run(string file, string arguments)
+        {
+            return Run(file, arguments, null, 120000, false);
+        }
+
+        static int Run(string file, string arguments, string workingDirectory, int timeoutMs)
+        {
+            return Run(file, arguments, workingDirectory, timeoutMs, false);
+        }
+
+        static int Run(string file, string arguments, string workingDirectory, int timeoutMs, bool shell)
+        {
+            var info = new ProcessStartInfo
+            {
+                FileName = file,
+                Arguments = arguments,
+                UseShellExecute = shell,
+                CreateNoWindow = !shell
+            };
+            if (!string.IsNullOrEmpty(workingDirectory))
+                info.WorkingDirectory = workingDirectory;
+            using (Process process = Process.Start(info))
+            {
+                if (timeoutMs < 0)
+                {
+                    process.WaitForExit();
+                    return process.ExitCode;
+                }
+                if (!process.WaitForExit(timeoutMs))
+                    return -1;
+                return process.ExitCode;
+            }
+        }
+
+        static bool SamePath(string left, string right)
+        {
+            if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right))
+                return false;
+            return string.Equals(Path.GetFullPath(left).TrimEnd('\\'), Path.GetFullPath(right).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+}
