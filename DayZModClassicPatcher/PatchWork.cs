@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
 
@@ -14,6 +16,7 @@ namespace DayZModClassicPatcher
         const string AppId = "224580";
         const string Wiki = "https://community.bistudio.com/wiki/Arma_2:_Operation_Arrowhead:_Windows_10/11_Installation";
         const string BattlEyeFixUrl = "https://community.bistudio.com/wikidata/external-data/arma2oa/arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z";
+        const string FixedLauncherHash = "f26c8c4823db745df11c41ad6d21807c5262b07c1a05be3d08e3f0798afa38ed";
         static readonly Encoding PlainText = new UTF8Encoding(false);
 
         static readonly string[] FixNames =
@@ -86,9 +89,12 @@ namespace DayZModClassicPatcher
             int build = WindowsBuild();
             if (build >= 26100)
             {
-                lines.Add(FindFixArchive() == null
-                    ? "Windows 11 needs Bohemia's BattlEye fix. Patch downloads it from the Bohemia wiki."
-                    : "Bohemia's Windows 11 BattlEye fix is ready to apply.");
+                if (layout.Arrowhead == null)
+                    lines.Add("Patch installs Bohemia's Windows 11 BattlEye launcher after Operation Arrowhead is installed.");
+                else if (BattlEyeLauncherInstalled(layout))
+                    lines.Add("Bohemia's Windows 11 BattlEye launcher is installed.");
+                else
+                    lines.Add("Windows cannot open the current BattlEye launcher. Patch replaces it with Bohemia's Windows 11 fix.");
             }
             else
             {
@@ -485,20 +491,33 @@ namespace DayZModClassicPatcher
                 return;
             }
 
-            string archive = FindFixArchive();
-            if (archive == null)
+            if (Process.GetProcessesByName("ArmA2OA").Length > 0 || Process.GetProcessesByName("ArmA2OA_BE").Length > 0)
             {
-                archive = DownloadBattlEyeFix(log);
+                log("Close Arma 2, then press Patch again so the BattlEye launcher can be replaced.");
+                return;
             }
+
+            List<string> targets = BattlEyeTargets(layout);
+            if (targets.Count == 0)
+            {
+                log("Install Operation Arrowhead before the BattlEye launcher can be replaced.");
+                return;
+            }
+            if (BattlEyeLauncherInstalled(layout))
+            {
+                log("Bohemia's Windows 11 BattlEye launcher is already installed.");
+                return;
+            }
+
+            string archive = ResolveFixArchive(log);
             if (archive == null)
             {
-                log("Bohemia's Windows 11 BattlEye fix could not be downloaded.");
+                log("Bohemia's Windows 11 BattlEye fix is not available.");
                 log("The page is " + Wiki);
                 return;
             }
 
-            string game = layout.LaunchFolder() ?? layout.Arrowhead;
-
+            Unblock(archive);
             string extract = Path.Combine(CacheFolder(), "battleye-fix");
             if (Directory.Exists(extract))
                 Directory.Delete(extract, true);
@@ -520,29 +539,37 @@ namespace DayZModClassicPatcher
             }
 
             string sourceGame = Path.GetDirectoryName(battlEye);
+            foreach (string game in targets)
+                InstallBattlEyeFiles(sourceGame, battlEye, game, log);
+
+            string install = Path.Combine(targets[0], "BattlEye", "Install_BattlEye.bat");
+            if (File.Exists(install))
+            {
+                log("Installing BattlEye.");
+                Unblock(install);
+                Run(install, "", Path.GetDirectoryName(install), 120000, true);
+            }
+            log("Windows 11 BattlEye fix applied.");
+        }
+
+        static void InstallBattlEyeFiles(string sourceGame, string battlEye, string game, Action<string> log)
+        {
             CopyBattlEye(battlEye, Path.Combine(game, "BattlEye"), log);
             foreach (string exe in Directory.GetFiles(sourceGame, "*.exe"))
             {
                 if (Path.GetFileName(exe).IndexOf("BE", StringComparison.OrdinalIgnoreCase) < 0)
                     continue;
                 string dest = Path.Combine(game, Path.GetFileName(exe));
-                if (File.Exists(dest))
+                if (File.Exists(dest) && !string.Equals(Sha256File(dest), Sha256File(exe), StringComparison.OrdinalIgnoreCase))
                 {
                     string backup = dest + ".before-win11-fix";
                     if (!File.Exists(backup))
                         File.Copy(dest, backup);
                 }
                 File.Copy(exe, dest, true);
-                log("Replaced " + Path.GetFileName(exe) + ". The previous file is saved beside it.");
+                Unblock(dest);
+                log("Replaced " + Path.GetFileName(exe) + " in " + game + ".");
             }
-
-            string install = Path.Combine(game, "BattlEye", "Install_BattlEye.bat");
-            if (File.Exists(install))
-            {
-                log("Installing BattlEye.");
-                Run(install, "", Path.GetDirectoryName(install), 120000, true);
-            }
-            log("Windows 11 BattlEye fix applied.");
         }
 
         static void CopyBattlEye(string source, string destination, Action<string> log)
@@ -559,6 +586,7 @@ namespace DayZModClassicPatcher
                 string dest = Path.Combine(destination, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest));
                 File.Copy(file, dest, true);
+                Unblock(dest);
             }
             log("Updated the BattlEye folder.");
         }
@@ -573,6 +601,131 @@ namespace DayZModClassicPatcher
             return null;
         }
 
+        static List<string> BattlEyeTargets(InstallLayout layout)
+        {
+            var targets = new List<string>();
+            AddBattlEyeTarget(targets, layout.Arrowhead);
+            if (!string.IsNullOrEmpty(layout.SteamDayzFolder)
+                && Directory.Exists(layout.SteamDayzFolder)
+                && !InstallLayout.IsReparsePoint(layout.SteamDayzFolder))
+                AddBattlEyeTarget(targets, layout.SteamDayzFolder);
+            return targets;
+        }
+
+        static void AddBattlEyeTarget(List<string> targets, string folder)
+        {
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+                return;
+            foreach (string existing in targets)
+            {
+                if (SamePath(existing, folder))
+                    return;
+            }
+            targets.Add(folder);
+        }
+
+        static bool BattlEyeLauncherInstalled(InstallLayout layout)
+        {
+            List<string> targets = BattlEyeTargets(layout);
+            if (targets.Count == 0)
+                return false;
+            foreach (string folder in targets)
+            {
+                string exe = InstallLayout.FindFile(folder, "ArmA2OA_BE.exe");
+                if (exe == null || !string.Equals(Sha256File(exe), FixedLauncherHash, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            return true;
+        }
+
+        static string ResolveFixArchive(Action<string> log)
+        {
+            string local = FindFixArchive();
+            if (Is7z(local))
+                return local;
+            string bundled = ExtractBundledFix(log);
+            if (Is7z(bundled))
+                return bundled;
+            string downloaded = DownloadBattlEyeFix(log);
+            if (Is7z(downloaded))
+                return downloaded;
+            return null;
+        }
+
+        static string ExtractBundledFix(Action<string> log)
+        {
+            string dest = Path.Combine(CacheFolder(), "arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z");
+            if (Is7z(dest))
+                return dest;
+            Assembly assembly = Assembly.GetExecutingAssembly();
+            string resourceName = null;
+            foreach (string name in assembly.GetManifestResourceNames())
+            {
+                if (name.EndsWith("arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z", StringComparison.OrdinalIgnoreCase))
+                {
+                    resourceName = name;
+                    break;
+                }
+            }
+            if (resourceName == null)
+                return null;
+            log("Using the BattlEye fix included with this patcher.");
+            using (Stream input = assembly.GetManifestResourceStream(resourceName))
+            using (FileStream output = File.Create(dest))
+            {
+                input.CopyTo(output);
+            }
+            Unblock(dest);
+            return Is7z(dest) ? dest : null;
+        }
+
+        static bool Is7z(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                return false;
+            try
+            {
+                using (FileStream stream = File.OpenRead(path))
+                {
+                    if (stream.Length < 6)
+                        return false;
+                    byte[] magic = new byte[6];
+                    if (stream.Read(magic, 0, 6) != 6)
+                        return false;
+                    return magic[0] == 0x37 && magic[1] == 0x7A && magic[2] == 0xBC
+                        && magic[3] == 0xAF && magic[4] == 0x27 && magic[5] == 0x1C;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        static void Unblock(string path)
+        {
+            try
+            {
+                File.Delete(path + ":Zone.Identifier");
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        static string Sha256File(string path)
+        {
+            using (SHA256 sha = SHA256.Create())
+            using (FileStream stream = File.OpenRead(path))
+            {
+                byte[] hash = sha.ComputeHash(stream);
+                var text = new StringBuilder(hash.Length * 2);
+                foreach (byte value in hash)
+                    text.Append(value.ToString("x2"));
+                return text.ToString();
+            }
+        }
+
         static string DownloadBattlEyeFix(Action<string> log)
         {
             string dest = Path.Combine(CacheFolder(), "arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z");
@@ -583,8 +736,10 @@ namespace DayZModClassicPatcher
                     log("Downloading Bohemia's Windows 11 BattlEye fix.");
                     Download(BattlEyeFixUrl, dest, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
                 }
-                if (File.Exists(dest) && new FileInfo(dest).Length > 1000000)
+                if (Is7z(dest))
                     return dest;
+                try { if (File.Exists(dest)) File.Delete(dest); }
+                catch (Exception) { }
             }
             catch (Exception ex)
             {
@@ -599,6 +754,7 @@ namespace DayZModClassicPatcher
         {
             var places = new List<string>();
             places.Add(AppDomain.CurrentDomain.BaseDirectory);
+            places.Add(CacheFolder());
             string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
             places.Add(downloads);
             foreach (string place in places)

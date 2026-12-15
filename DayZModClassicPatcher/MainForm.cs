@@ -25,9 +25,9 @@ namespace DayZModClassicPatcher
             var intro = new Label
             {
                 Dock = DockStyle.Top,
-                Height = 64,
+                Height = 72,
                 Padding = new Padding(12, 12, 12, 0),
-                Text = "This gets Arma 2 DayZ Mod launching. Install Arma 2, Operation Arrowhead, and the free DayZ Mod in Steam, then press Patch."
+                Text = "Install Arma 2, Operation Arrowhead, and the free DayZ Mod in Steam, then press Patch. Patch also installs Bohemia's Windows 11 BattlEye launcher."
             };
             var wiki = new LinkLabel
             {
