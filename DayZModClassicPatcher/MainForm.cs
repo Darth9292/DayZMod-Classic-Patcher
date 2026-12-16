@@ -12,22 +12,23 @@ namespace DayZModClassicPatcher
         readonly TextBox _log = new TextBox();
         readonly Button _check = new Button();
         readonly Button _patch = new Button();
-        readonly Button _play = new Button();
+        readonly Button _playDayz = new Button();
+        readonly Button _playEpoch = new Button();
 
         public MainForm()
         {
-            Text = "DayZ Mod Classic Patcher";
+            Text = "DayZ Classic Patcher";
             Font = new Font("Segoe UI", 9f);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(760, 560);
-            MinimumSize = new Size(640, 480);
+            ClientSize = new Size(860, 560);
+            MinimumSize = new Size(720, 480);
 
             var intro = new Label
             {
                 Dock = DockStyle.Top,
-                Height = 72,
+                Height = 96,
                 Padding = new Padding(12, 12, 12, 0),
-                Text = "Install Arma 2, Operation Arrowhead, and the free DayZ Mod in Steam, then press Patch. Patch also installs Bohemia's Windows 11 BattlEye launcher."
+                Text = "Install Arma 2, Operation Arrowhead, and the free DayZ Mod in Steam, then press Patch. Patch fixes the game, downloads DayZ Epoch 1.0.7.1, and puts a shortcut for each game on the desktop. Play DayZ lists DayZ Mod servers. Play Epoch lists Epoch servers."
             };
             var wiki = new LinkLabel
             {
@@ -58,19 +59,24 @@ namespace DayZModClassicPatcher
             };
             _check.Text = "Check";
             _patch.Text = "Patch";
-            _play.Text = "Play";
-            _check.Width = 100;
-            _patch.Width = 100;
-            _play.Width = 100;
+            _playDayz.Text = "Play DayZ";
+            _playEpoch.Text = "Play Epoch";
+            _check.Width = 90;
+            _patch.Width = 90;
+            _playDayz.Width = 110;
+            _playEpoch.Width = 110;
             _check.Height = 28;
             _patch.Height = 28;
-            _play.Height = 28;
+            _playDayz.Height = 28;
+            _playEpoch.Height = 28;
             _check.Click += OnCheck;
             _patch.Click += OnPatch;
-            _play.Click += OnPlay;
+            _playDayz.Click += OnPlayDayZ;
+            _playEpoch.Click += OnPlayEpoch;
             buttons.Controls.Add(_check);
             buttons.Controls.Add(_patch);
-            buttons.Controls.Add(_play);
+            buttons.Controls.Add(_playDayz);
+            buttons.Controls.Add(_playEpoch);
 
             Controls.Add(_checks);
             Controls.Add(wiki);
@@ -105,12 +111,22 @@ namespace DayZModClassicPatcher
             }
         }
 
-        async void OnPlay(object sender, EventArgs e)
+        async void OnPlayDayZ(object sender, EventArgs e)
+        {
+            await RunPlay(PatchWork.PlayDayZ);
+        }
+
+        async void OnPlayEpoch(object sender, EventArgs e)
+        {
+            await RunPlay(PatchWork.PlayEpoch);
+        }
+
+        async Task RunPlay(Action<Action<string>> play)
         {
             SetBusy(true);
             try
             {
-                await Task.Run(() => PatchWork.Play(WriteLog));
+                await Task.Run(() => play(WriteLog));
             }
             catch (Exception ex)
             {
@@ -140,7 +156,8 @@ namespace DayZModClassicPatcher
         {
             _check.Enabled = !busy;
             _patch.Enabled = !busy;
-            _play.Enabled = !busy;
+            _playDayz.Enabled = !busy;
+            _playEpoch.Enabled = !busy;
             UseWaitCursor = busy;
         }
 

@@ -14,6 +14,10 @@ namespace DayZModClassicPatcher
     internal static class PatchWork
     {
         const string AppId = "224580";
+        const string EpochAppId = "33930";
+        const string EpochClientUrl = "https://drive.usercontent.google.com/download?id=19iCJevU008g311vsxJNR0PjYmkSv36YK&export=download&confirm=t";
+        const string EpochArchivePassword = "123456";
+        const long EpochMinimumBytes = 4000000000L;
         const string Wiki = "https://community.bistudio.com/wiki/Arma_2:_Operation_Arrowhead:_Windows_10/11_Installation";
         const string BattlEyeFixUrl = "https://community.bistudio.com/wikidata/external-data/arma2oa/arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z";
         const string FixedLauncherHash = "f26c8c4823db745df11c41ad6d21807c5262b07c1a05be3d08e3f0798afa38ed";
@@ -59,9 +63,19 @@ namespace DayZModClassicPatcher
                 lines.Add(token == null
                     ? "The DayZ mod folder is missing. Install the free Arma 2 DayZ Mod (app 224580) in Steam."
                     : "DayZ mod folder " + token + " is present.");
-                lines.Add(ReadAppId(layout.LaunchFolder()) == AppId
-                    ? "steam_appid.txt is 224580, so the client matches DayZ servers."
-                    : "steam_appid.txt is not 224580 yet. That is the usual cause of Session lost.");
+                string epochFolder = layout.LaunchFolder() ?? layout.Arrowhead;
+                if (HasEpoch(epochFolder))
+                {
+                    string missing = MissingEpochAddons(Path.Combine(epochFolder, "@DayZ_Epoch"));
+                    lines.Add(missing.Length == 0
+                        ? "DayZ Epoch 1.0.7.1 is installed, including the weapons and vehicles those servers require."
+                        : "DayZ Epoch is installed, but these addons are missing: " + missing + ".");
+                }
+                else
+                {
+                    lines.Add("DayZ Epoch 1.0.7.1 is not installed. Patch downloads the client and adds a DayZ Epoch shortcut.");
+                }
+                lines.Add("The DayZ Mod shortcut writes steam_appid.txt as 224580 when it starts. The DayZ Epoch shortcut writes 33930.");
                 lines.Add(SteamApiStatus(layout));
                 if (RootAddons(layout.Arrowhead) != null)
                     lines.Add("Operation Arrowhead has an AddOns folder in the game root. That copy can get you kicked. Patch moves it aside.");
@@ -127,18 +141,31 @@ namespace DayZModClassicPatcher
             MoveRootAddons(layout, log);
             InstallRuntimes(log);
             ApplyBattlEyeFix(layout, log);
+            bool epoch = InstallEpoch(layout, log);
             try
             {
-                WriteLauncher(layout, log);
+                WriteLauncher(layout, epoch, log);
             }
             catch (Exception ex)
             {
                 log("Could not create the desktop shortcut: " + ex.Message);
             }
-            log("Patch finished.");
+            log(epoch
+                ? "Patch finished. DayZ Mod and DayZ Epoch each have a desktop shortcut."
+                : "Patch finished. The DayZ Mod shortcut is on the desktop.");
         }
 
-        public static void Play(Action<string> log)
+        public static void PlayDayZ(Action<string> log)
+        {
+            PlayGame(log, false);
+        }
+
+        public static void PlayEpoch(Action<string> log)
+        {
+            PlayGame(log, true);
+        }
+
+        static void PlayGame(Action<string> log, bool epoch)
         {
             InstallLayout layout = InstallLayout.Find();
             if (layout.Arma2 == null || layout.Arrowhead == null)
@@ -150,7 +177,7 @@ namespace DayZModClassicPatcher
             if (!HasProfile())
             {
                 string arma2 = InstallLayout.FindFile(layout.Arma2, "arma2.exe");
-                log("Opening Arma 2 so it can create your profile. Reach the main menu, close the game, then press Play.");
+                log("Opening Arma 2 so it can create your profile. Reach the main menu, close the game, then press the same button again.");
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = arma2,
@@ -166,7 +193,7 @@ namespace DayZModClassicPatcher
                 EnsureSteam(layout, log);
                 string oa = InstallLayout.FindFile(layout.Arrowhead, "ArmA2OA_BE.exe")
                     ?? InstallLayout.FindFile(layout.Arrowhead, "ArmA2OA.exe");
-                log("Opening Operation Arrowhead so BattlEye can install. Reach the main menu, close the game, then press Play.");
+                log("Opening Operation Arrowhead so BattlEye can install. Reach the main menu, close the game, then press the same button again.");
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = oa,
@@ -186,10 +213,24 @@ namespace DayZModClassicPatcher
                 return;
             }
 
-            string args = ClientArguments(layout);
+            string name = epoch ? "DayZ Epoch" : "DayZ Mod";
+            if (epoch && !HasEpoch(folder))
+            {
+                log("DayZ Epoch is not installed yet. Press Patch and leave it until the client download finishes.");
+                return;
+            }
+
+            string appId = epoch ? EpochAppId : AppId;
+            string mod = epoch ? EpochModArgument(layout) : ModArgument(layout);
+            File.WriteAllText(Path.Combine(folder, "steam_appid.txt"), appId, PlainText);
+            string args = LaunchArguments(mod);
             log(PlentyOfMemory()
-                ? "Starting DayZ Mod with a 2047 MB memory limit. The first menu can stay black for a few minutes. Leave the window open."
-                : "Starting DayZ Mod. The first menu can stay black for a few minutes. Leave the window open.");
+                ? "Starting " + name + " with a 2047 MB memory limit. The first menu can stay black for a few minutes. Leave the window open."
+                : "Starting " + name + ". The first menu can stay black for a few minutes. Leave the window open.");
+            if (epoch)
+                log("This launch lists Epoch servers.");
+            else
+                log("This launch lists DayZ Mod servers.");
             Process.Start(new ProcessStartInfo
             {
                 FileName = exe,
@@ -779,39 +820,333 @@ namespace DayZModClassicPatcher
             return file;
         }
 
-        static void WriteLauncher(InstallLayout layout, Action<string> log)
+        static bool InstallEpoch(InstallLayout layout, Action<string> log)
         {
             string folder = layout.LaunchFolder() ?? layout.Arrowhead;
-            string cmdPath = Path.Combine(folder, "DayZ Mod.cmd");
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+                return false;
+            if (HasEpoch(folder))
+            {
+                CopyEpochKey(Path.Combine(folder, "@DayZ_Epoch"), folder, log);
+                log("DayZ Epoch 1.0.7.1 is already installed.");
+                return true;
+            }
+
+            string root = Path.GetPathRoot(folder);
+            DriveInfo drive = new DriveInfo(root);
+            if (drive.AvailableFreeSpace < 5000000000L)
+            {
+                log("DayZ Epoch needs about 5 GB free on " + root + ".");
+                return false;
+            }
+
+            string archive = Path.Combine(CacheFolder(), "DayZ_Epoch_Client_1.0.7.1.7z");
+            if (!EpochArchiveReady(archive))
+            {
+                log("Downloading the DayZ Epoch 1.0.7.1 client, about 4.3 GB.");
+                try
+                {
+                    DownloadEpoch(EpochClientUrl, archive, log);
+                }
+                catch (Exception ex)
+                {
+                    log("The Epoch client could not be downloaded. " + ex.Message);
+                    TryDelete(archive);
+                    return false;
+                }
+            }
+            if (!EpochArchiveReady(archive))
+            {
+                log("The Epoch download was not the client archive.");
+                TryDelete(archive);
+                return false;
+            }
+
+            string seven = EnsureSevenZip(log);
+            string unpack = Path.Combine(folder, "dayzmod-patcher-epoch-unpack");
+            log("Unpacking the DayZ Epoch client.");
+            if (!ExtractEpoch(seven, archive, unpack))
+            {
+                log("7-Zip could not unpack the Epoch client.");
+                return false;
+            }
+
+            string source = ModRoot(FindNamed(unpack, "dayz_code.pbo"));
+            if (source == null || !HasPbo(source, "dayz_epoch.pbo"))
+            {
+                log("The Epoch client archive did not contain dayz_epoch.pbo.");
+                return false;
+            }
+
+            string destination = Path.Combine(folder, "@DayZ_Epoch");
+            try
+            {
+                if (Directory.Exists(destination))
+                    Directory.Delete(destination, true);
+                Directory.Move(source, destination);
+            }
+            catch (Exception ex)
+            {
+                log("Could not put @DayZ_Epoch in the game folder. " + ex.Message);
+                return false;
+            }
+
+            try
+            {
+                if (Directory.Exists(unpack))
+                    Directory.Delete(unpack, true);
+            }
+            catch (Exception)
+            {
+            }
+
+            CopyEpochKey(destination, folder, log);
+            string missing = MissingEpochAddons(destination);
+            if (missing.Length > 0)
+                log("The Epoch client is missing " + missing + ".");
+            log("Installed DayZ Epoch 1.0.7.1.");
+            return HasEpoch(folder);
+        }
+
+        static bool HasEpoch(string folder)
+        {
+            return HasPbo(Path.Combine(folder ?? "", "@DayZ_Epoch"), "dayz_code.pbo")
+                && HasPbo(Path.Combine(folder ?? "", "@DayZ_Epoch"), "dayz_epoch.pbo");
+        }
+
+        static bool HasPbo(string modFolder, string name)
+        {
+            if (string.IsNullOrEmpty(modFolder))
+                return false;
+            return File.Exists(Path.Combine(modFolder, "addons", name))
+                || File.Exists(Path.Combine(modFolder, "Addons", name));
+        }
+
+        static string MissingEpochAddons(string modFolder)
+        {
+            string[] names =
+            {
+                "glt_m300t.pbo",
+                "pook_h13.pbo",
+                "csj_gyroac.pbo",
+                "jetskiyanahuiaddon.pbo",
+                "redryder.pbo",
+                "anzio.pbo"
+            };
+            var missing = new List<string>();
+            foreach (string name in names)
+            {
+                if (!HasPbo(modFolder, name))
+                    missing.Add(name);
+            }
+            return string.Join(", ", missing.ToArray());
+        }
+
+        static bool EpochArchiveReady(string path)
+        {
+            if (!File.Exists(path))
+                return false;
+            try
+            {
+                var info = new FileInfo(path);
+                if (info.Length < EpochMinimumBytes)
+                    return false;
+                using (FileStream stream = File.OpenRead(path))
+                {
+                    byte[] magic = new byte[6];
+                    if (stream.Read(magic, 0, 6) != 6)
+                        return false;
+                    return magic[0] == 0x37 && magic[1] == 0x7A && magic[2] == 0xBC
+                        && magic[3] == 0xAF && magic[4] == 0x27 && magic[5] == 0x1C;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        static void DownloadEpoch(string url, string destination, Action<string> log)
+        {
+            string part = destination + ".part";
+            TryDelete(part);
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var request = (HttpWebRequest)WebRequest.Create(url);
+            request.UserAgent = "Mozilla/5.0";
+            request.Timeout = 120000;
+            request.ReadWriteTimeout = 300000;
+            try
+            {
+                using (var response = (HttpWebResponse)request.GetResponse())
+                using (Stream input = response.GetResponseStream())
+                using (var output = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    if (response.StatusCode != HttpStatusCode.OK || input == null)
+                        throw new InvalidOperationException("Download returned " + ((int)response.StatusCode).ToString());
+                    byte[] buffer = new byte[262144];
+                    long total = 0;
+                    long nextLog = 256L * 1024L * 1024L;
+                    int read;
+                    while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        output.Write(buffer, 0, read);
+                        total += read;
+                        if (total >= nextLog)
+                        {
+                            log("Epoch client download " + (total / (1024L * 1024L)).ToString() + " MB.");
+                            nextLog += 256L * 1024L * 1024L;
+                        }
+                    }
+                    if (response.ContentLength > 0 && total != response.ContentLength)
+                        throw new InvalidOperationException("The download stopped early.");
+                    if (total < EpochMinimumBytes)
+                        throw new InvalidOperationException("The download was not the Epoch client.");
+                }
+            }
+            catch
+            {
+                TryDelete(part);
+                throw;
+            }
+
+            TryDelete(destination);
+            File.Move(part, destination);
+        }
+
+        static bool ExtractEpoch(string seven, string archive, string destination)
+        {
+            if (!ExtractEpochOnce(seven, archive, destination, true) && !PboExists(destination, "dayz_code.pbo"))
+                ExtractEpochOnce(seven, archive, destination, false);
+            return PboExists(destination, "dayz_code.pbo");
+        }
+
+        static bool ExtractEpochOnce(string seven, string archive, string destination, bool password)
+        {
+            try
+            {
+                if (Directory.Exists(destination))
+                    Directory.Delete(destination, true);
+            }
+            catch (Exception)
+            {
+            }
+            Directory.CreateDirectory(destination);
+            string args = "x -y";
+            if (password)
+                args += " -p" + EpochArchivePassword;
+            args += " -o\"" + destination + "\" \"" + archive + "\"";
+            int code = Run(seven, args, null, 2700000, false);
+            return code == 0 || code == 1;
+        }
+
+        static bool PboExists(string root, string name)
+        {
+            return FindNamed(root, name) != null;
+        }
+
+        static string FindNamed(string root, string name)
+        {
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+                return null;
+            try
+            {
+                foreach (string file in Directory.GetFiles(root, name, SearchOption.AllDirectories))
+                    return file;
+            }
+            catch (Exception)
+            {
+            }
+            return null;
+        }
+
+        static string ModRoot(string pbo)
+        {
+            if (string.IsNullOrEmpty(pbo))
+                return null;
+            DirectoryInfo addons = Directory.GetParent(pbo);
+            if (addons == null || addons.Parent == null)
+                return null;
+            return addons.Parent.FullName;
+        }
+
+        static void CopyEpochKey(string modRoot, string gameFolder, Action<string> log)
+        {
+            string key = FindNamed(modRoot, "DayZEpoch1071.bikey");
+            if (key == null)
+                return;
+            string keys = Path.Combine(gameFolder, "Keys");
+            Directory.CreateDirectory(keys);
+            string destination = Path.Combine(keys, "DayZEpoch1071.bikey");
+            if (File.Exists(destination))
+                return;
+            File.Copy(key, destination);
+            log("Copied DayZEpoch1071.bikey into Keys.");
+        }
+
+        static void TryDelete(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        static void WriteLauncher(InstallLayout layout, bool epoch, Action<string> log)
+        {
+            string folder = layout.LaunchFolder() ?? layout.Arrowhead;
+            WriteGameShortcut(folder, "DayZ Mod", ModArgument(layout), AppId, log);
+            if (epoch)
+                WriteGameShortcut(folder, "DayZ Epoch", EpochModArgument(layout), EpochAppId, log);
+        }
+
+        static void WriteGameShortcut(string folder, string title, string modArgument, string appId, Action<string> log)
+        {
+            string cmdPath = Path.Combine(folder, title + ".cmd");
             string cmd = "@echo off\r\n"
                 + "cd /d \"%~dp0\"\r\n"
-                + "start \"\" \"%~dp0ArmA2OA_BE.exe\" " + ClientArguments(layout) + "\r\n";
+                + "<nul set /p=" + appId + ">steam_appid.txt\r\n"
+                + "start \"\" \"%~dp0ArmA2OA_BE.exe\" " + LaunchArguments(modArgument) + "\r\n";
             File.WriteAllText(cmdPath, cmd, PlainText);
 
             string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            string shortcut = Path.Combine(desktop, "DayZ Mod.lnk");
+            string shortcut = Path.Combine(desktop, title + ".lnk");
             Type shellType = Type.GetTypeFromProgID("WScript.Shell");
             object shell = Activator.CreateInstance(shellType);
             object link = shellType.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { shortcut });
             Type linkType = link.GetType();
             linkType.InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { cmdPath });
             linkType.InvokeMember("WorkingDirectory", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { folder });
-            linkType.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { "DayZ Mod" });
+            linkType.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { title });
             string icon = InstallLayout.FindFile(folder, "ArmA2OA.exe");
             if (icon != null)
                 linkType.InvokeMember("IconLocation", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { icon + ",0" });
             linkType.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
-            log(PlentyOfMemory()
-                ? "Created a DayZ Mod shortcut on the desktop. It asks the game to use 2047 MB."
-                : "Created a DayZ Mod shortcut on the desktop.");
+            string memory = PlentyOfMemory() ? " It asks the game to use 2047 MB." : "";
+            string lists = title == "DayZ Epoch" ? " It lists Epoch servers." : " It lists DayZ Mod servers.";
+            log("Created a " + title + " shortcut on the desktop." + lists + memory);
         }
 
-        static string ClientArguments(InstallLayout layout)
+        static string LaunchArguments(string modArgument)
         {
-            string args = "0 0 \"" + ModArgument(layout) + "\" -nosplash -skipIntro";
+            string args = "0 0 \"" + modArgument + "\" -nosplash -skipIntro";
             if (PlentyOfMemory())
                 args += " -maxMem=2047";
             return args;
+        }
+
+        static string EpochModArgument(InstallLayout layout)
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrEmpty(layout.Arma2))
+                parts.Add(layout.Arma2);
+            parts.Add("Expansion");
+            parts.Add("ca");
+            parts.Add("@DayZ_Epoch");
+            return "-mod=" + string.Join(";", parts.ToArray());
         }
 
         static bool PlentyOfMemory()
