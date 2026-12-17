@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace DayZModClassicPatcher
@@ -247,6 +248,7 @@ namespace DayZModClassicPatcher
 
             string appId = epoch ? EpochAppId : AppId;
             string mod = epoch ? EpochModArgument(layout) : ModArgument(layout);
+            UseLauncherMod(layout, epoch, log);
             WriteGameShortcut(folder, name, mod, appId, log);
             string command = Path.Combine(folder, name + ".cmd");
             log(PlentyOfMemory()
@@ -1419,14 +1421,75 @@ namespace DayZModClassicPatcher
             string folder = layout.LaunchFolder() ?? layout.Arrowhead;
             WriteGameShortcut(folder, "DayZ Mod", ModArgument(layout), AppId, log);
             if (epoch)
+            {
+                UseLauncherMod(layout, true, log);
                 WriteGameShortcut(folder, "DayZ Epoch", EpochModArgument(layout), EpochAppId, log);
+            }
+        }
+
+        static void UseLauncherMod(InstallLayout layout, bool epoch, Action<string> log)
+        {
+            string folder = layout.LaunchFolder() ?? layout.Arrowhead;
+            if (string.IsNullOrEmpty(folder))
+                return;
+            string token = epoch ? "@DayZ_Epoch" : (InstallLayout.DayzToken(folder) ?? "@DayZ");
+            string modFolder = Path.Combine(folder, token);
+            if (!Directory.Exists(modFolder))
+                return;
+            string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ArmA 2", "ArmA2OA.cfg");
+            if (!File.Exists(cfg))
+                return;
+            try
+            {
+                string text = File.ReadAllText(cfg);
+                string updated = LauncherModText(text, token, modFolder);
+                if (updated == text)
+                    return;
+                File.WriteAllText(cfg, updated, PlainText);
+                log("The Arma 2 mod launcher will load " + token + ".");
+            }
+            catch (Exception ex)
+            {
+                log("Could not update the Arma 2 mod launcher list: " + ex.Message);
+            }
+        }
+
+        static string LauncherModText(string text, string token, string modFolder)
+        {
+            string other = token.Equals("@DayZ_Epoch", StringComparison.OrdinalIgnoreCase) ? "@DayZ" : "@DayZ_Epoch";
+            string name = token.Equals("@DayZ_Epoch", StringComparison.OrdinalIgnoreCase) ? "DayZ Epoch" : "ArmA 2: DayZ Mod";
+            string otherName = token.Equals("@DayZ_Epoch", StringComparison.OrdinalIgnoreCase) ? "ArmA 2: DayZ Mod" : "DayZ Epoch";
+            string updated = text.Replace("dir=\"" + other + "\";", "dir=\"" + token + "\";");
+            updated = updated.Replace("name=\"" + otherName + "\";", "name=\"" + name + "\";");
+            string fullPath = "fullPath=\"" + modFolder + "\";";
+            updated = Regex.Replace(
+                updated,
+                "fullPath=\"[^\"]*\\\\" + Regex.Escape(other) + "\";",
+                fullPath.Replace("$", "$$"),
+                RegexOptions.IgnoreCase);
+            return updated;
         }
 
         static void WriteGameShortcut(string folder, string title, string modArgument, string appId, Action<string> log)
         {
             string cmdPath = Path.Combine(folder, title + ".cmd");
+            string scriptPath = Path.Combine(folder, title + ".launcher.ps1");
+            bool epochShortcut = title == "DayZ Epoch";
+            string token = epochShortcut ? "@DayZ_Epoch" : "@DayZ";
+            string other = epochShortcut ? "@DayZ" : "@DayZ_Epoch";
+            string modName = epochShortcut ? "DayZ Epoch" : "ArmA 2: DayZ Mod";
+            string otherName = epochShortcut ? "ArmA 2: DayZ Mod" : "DayZ Epoch";
+            string modFolder = Path.Combine(folder, token);
+            string script = "$cfg = Join-Path $env:USERPROFILE 'Documents\\ArmA 2\\ArmA2OA.cfg'\r\n"
+                + "if (-not (Test-Path -LiteralPath $cfg)) { return }\r\n"
+                + "$t = [IO.File]::ReadAllText($cfg)\r\n"
+                + "$n = $t.Replace('dir=\"" + other + "\";', 'dir=\"" + token + "\";').Replace('name=\"" + otherName + "\";', 'name=\"" + modName + "\";')\r\n"
+                + "$n = [regex]::Replace($n, 'fullPath=\"[^\"]*\\\\" + other + "\";', 'fullPath=\"" + modFolder + "\";')\r\n"
+                + "if ($n -ne $t) { [IO.File]::WriteAllText($cfg, $n) }\r\n";
+            File.WriteAllText(scriptPath, script, PlainText);
             string cmd = "@echo off\r\n"
                 + "cd /d \"%~dp0\"\r\n"
+                + "powershell -NoProfile -WindowStyle Hidden -File \"%~dp0" + title + ".launcher.ps1\"\r\n"
                 + "<nul set /p=" + appId + ">steam_appid.txt\r\n"
                 + "start \"\" \"%~dp0ArmA2OA_BE.exe\" " + LaunchArguments(modArgument) + "\r\n";
             File.WriteAllText(cmdPath, cmd, PlainText);
