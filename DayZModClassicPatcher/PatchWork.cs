@@ -18,6 +18,7 @@ namespace DayZModClassicPatcher
         const string EpochClientUrl = "https://drive.usercontent.google.com/download?id=19iCJevU008g311vsxJNR0PjYmkSv36YK&export=download&confirm=t";
         const string EpochArchivePassword = "123456";
         const long EpochMinimumBytes = 4000000000L;
+        const string DgoBase = "https://raw.githubusercontent.com/Darth9292/DayZ-Epoch-DGO-Edition/Release_1.0.7.1/PACKEDMOD/";
         const string Wiki = "https://community.bistudio.com/wiki/Arma_2:_Operation_Arrowhead:_Windows_10/11_Installation";
         const string BattlEyeFixUrl = "https://community.bistudio.com/wikidata/external-data/arma2oa/arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z";
         const string FixedLauncherHash = "f26c8c4823db745df11c41ad6d21807c5262b07c1a05be3d08e3f0798afa38ed";
@@ -70,6 +71,9 @@ namespace DayZModClassicPatcher
                     lines.Add(missing.Length == 0
                         ? "DayZ Epoch 1.0.7.1 is installed, including the weapons and vehicles those servers require."
                         : "DayZ Epoch is installed, but these addons are missing: " + missing + ".");
+                    lines.Add(HasDgoClient(Path.Combine(epochFolder, "@DayZ_Epoch"))
+                        ? "The DGO dayz_code.pbo from DayZ-Epoch-DGO-Edition is installed."
+                        : "Patch downloads the DGO dayz_code.pbo from DayZ-Epoch-DGO-Edition.");
                 }
                 else
                 {
@@ -218,6 +222,12 @@ namespace DayZModClassicPatcher
             {
                 log("DayZ Epoch is not installed yet. Press Patch and leave it until the client download finishes.");
                 return;
+            }
+
+            if (epoch && !HasDgoClient(Path.Combine(folder, "@DayZ_Epoch")))
+            {
+                if (!ApplyDgoClient(folder, log))
+                    return;
             }
 
             string appId = epoch ? EpochAppId : AppId;
@@ -828,7 +838,9 @@ namespace DayZModClassicPatcher
             if (HasEpoch(folder))
             {
                 CopyEpochKey(Path.Combine(folder, "@DayZ_Epoch"), folder, log);
-                log("DayZ Epoch 1.0.7.1 is already installed.");
+                if (!ApplyDgoClient(folder, log))
+                    return false;
+                log("DayZ Epoch 1.0.7.1 is already installed. The DGO dayz_code.pbo is in place.");
                 return true;
             }
 
@@ -901,6 +913,8 @@ namespace DayZModClassicPatcher
             }
 
             CopyEpochKey(destination, folder, log);
+            if (!ApplyDgoClient(folder, log))
+                return false;
             string missing = MissingEpochAddons(destination);
             if (missing.Length > 0)
                 log("The Epoch client is missing " + missing + ".");
@@ -920,6 +934,136 @@ namespace DayZModClassicPatcher
                 return false;
             return File.Exists(Path.Combine(modFolder, "addons", name))
                 || File.Exists(Path.Combine(modFolder, "Addons", name));
+        }
+
+        static bool HasDgoClient(string modFolder)
+        {
+            return HasPbo(modFolder, "dayz_code.pbo.DayZEpochDGO.bisign");
+        }
+
+        static bool ApplyDgoClient(string gameFolder, Action<string> log)
+        {
+            try
+            {
+                string folder = Path.Combine(CacheFolder(), "dgo-epoch");
+                Directory.CreateDirectory(folder);
+                string code = DownloadChanged(DgoBase + "%40DayZ_Epoch/addons/dayz_code.pbo", Path.Combine(folder, "dayz_code.pbo"), 30000000L, "dayz_code.pbo", log);
+                string codeSign = DownloadChanged(DgoBase + "%40DayZ_Epoch/addons/dayz_code.pbo.DayZEpochDGO.bisign", Path.Combine(folder, "dayz_code.pbo.DayZEpochDGO.bisign"), 400L, "dayz_code.pbo.DayZEpochDGO.bisign", log);
+                string key = DownloadChanged(DgoBase + "Keys/DayZEpochDGO.bikey", Path.Combine(folder, "DayZEpochDGO.bikey"), 100L, "DayZEpochDGO.bikey", log);
+                PlacePbo(Path.Combine(gameFolder, "@DayZ_Epoch"), "dayz_code.pbo", code, codeSign);
+                string keys = Path.Combine(gameFolder, "Keys");
+                Directory.CreateDirectory(keys);
+                File.Copy(key, Path.Combine(keys, "DayZEpochDGO.bikey"), true);
+                log("Installed the DGO dayz_code.pbo from DayZ-Epoch-DGO-Edition.");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                log("The DGO Epoch pack could not be downloaded. " + ex.Message);
+                return false;
+            }
+        }
+
+        static string DownloadChanged(string url, string destination, long minimum, string label, Action<string> log)
+        {
+            string etagPath = destination + ".etag";
+            string current = null;
+            if (File.Exists(destination) && File.Exists(etagPath) && new FileInfo(destination).Length >= minimum)
+                current = File.ReadAllText(etagPath).Trim();
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var request = (HttpWebRequest)WebRequest.Create(url);
+            request.UserAgent = "DayZModClassicPatcher";
+            request.Timeout = 120000;
+            request.ReadWriteTimeout = 300000;
+            if (!string.IsNullOrEmpty(current))
+                request.Headers[HttpRequestHeader.IfNoneMatch] = current;
+            HttpWebResponse response;
+            try
+            {
+                response = (HttpWebResponse)request.GetResponse();
+            }
+            catch (WebException ex)
+            {
+                var failed = ex.Response as HttpWebResponse;
+                if (failed != null && failed.StatusCode == HttpStatusCode.NotModified)
+                {
+                    failed.Close();
+                    return destination;
+                }
+                if (failed != null)
+                    failed.Close();
+                if (File.Exists(destination) && new FileInfo(destination).Length >= minimum)
+                    return destination;
+                throw;
+            }
+
+            using (response)
+            {
+                if (response.StatusCode == HttpStatusCode.NotModified)
+                    return destination;
+                Stream input = response.GetResponseStream();
+                if (response.StatusCode != HttpStatusCode.OK || input == null)
+                    throw new InvalidOperationException("Download returned " + ((int)response.StatusCode).ToString());
+                log("Downloading DGO Epoch " + label + ".");
+                Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                string temp = destination + ".part";
+                TryDelete(temp);
+                try
+                {
+                    using (input)
+                    using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        byte[] buffer = new byte[262144];
+                        int read;
+                        while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                            output.Write(buffer, 0, read);
+                    }
+                }
+                catch
+                {
+                    TryDelete(temp);
+                    throw;
+                }
+
+                long length = new FileInfo(temp).Length;
+                if (length < minimum || (response.ContentLength > 0 && length != response.ContentLength))
+                {
+                    TryDelete(temp);
+                    throw new InvalidOperationException("The DGO Epoch download for " + label + " was incomplete.");
+                }
+
+                TryDelete(destination);
+                File.Move(temp, destination);
+                string etag = response.Headers[HttpResponseHeader.ETag];
+                if (string.IsNullOrEmpty(etag))
+                    TryDelete(etagPath);
+                else
+                    File.WriteAllText(etagPath, etag, PlainText);
+            }
+
+            return destination;
+        }
+
+        static void PlacePbo(string modFolder, string pboName, string sourcePbo, string sourceSign)
+        {
+            if (string.IsNullOrEmpty(modFolder) || !Directory.Exists(modFolder))
+                throw new InvalidOperationException("The Epoch mod folder is missing.");
+            string addons = Path.Combine(modFolder, "addons");
+            if (!Directory.Exists(addons))
+            {
+                string upper = Path.Combine(modFolder, "Addons");
+                addons = Directory.Exists(upper) ? upper : addons;
+                Directory.CreateDirectory(addons);
+            }
+
+            string signature = Path.Combine(addons, pboName + ".DayZEpochDGO.bisign");
+            File.Copy(sourcePbo, Path.Combine(addons, pboName), true);
+            File.Copy(sourceSign, signature, true);
+            foreach (string old in Directory.GetFiles(addons, pboName + ".*.bisign"))
+            {
+                if (!string.Equals(Path.GetFileName(old), Path.GetFileName(signature), StringComparison.OrdinalIgnoreCase))
+                    File.Delete(old);
+            }
         }
 
         static string MissingEpochAddons(string modFolder)
