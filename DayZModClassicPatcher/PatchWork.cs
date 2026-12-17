@@ -1073,7 +1073,6 @@ namespace DayZModClassicPatcher
                 "glt_m300t.pbo",
                 "pook_h13.pbo",
                 "csj_gyroac.pbo",
-                "jetskiyanahuiaddon.pbo",
                 "redryder.pbo",
                 "anzio.pbo"
             };
@@ -1083,6 +1082,8 @@ namespace DayZModClassicPatcher
                 if (!HasPbo(modFolder, name))
                     missing.Add(name);
             }
+            if (!HasPbo(modFolder, "jetskiyanahui.pbo") && !HasPbo(modFolder, "jetskiyanahuiaddon.pbo"))
+                missing.Add("jetskiyanahui.pbo");
             return string.Join(", ", missing.ToArray());
         }
 
