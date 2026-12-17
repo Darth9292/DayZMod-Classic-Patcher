@@ -8,9 +8,9 @@ You still install the games yourself in Steam:
 - Arma 2: Operation Arrowhead (app 33930)
 - Arma 2: DayZ Mod (app 224580, free)
 
-Then run `DayZModClassicPatcher.exe` and press **Patch**. **Play DayZ** joins DayZ Mod servers. **Play Epoch** joins DayZ Epoch servers. The first time, either button opens Arma 2, then Operation Arrowhead. Reach the main menu, close the game, and press the same button again.
+Then run `DayZModClassicPatcher.exe`. **Stock Epoch** installs the official DayZ Epoch 1.0.7.1 client, which a normal Epoch server accepts. **DGO Epoch** installs that client, then replaces `dayz_code.pbo` with the signed DGO Edition pack. A normal Epoch server rejects the DGO file. Press the other button to switch. **Play DayZ** joins DayZ Mod servers. **Play Epoch** joins Epoch servers with whichever pack is installed. The first time, either play button opens Arma 2, then Operation Arrowhead. Reach the main menu, close the game, and press the same button again.
 
-## What Patch does
+## What either Epoch button does
 
 - Links Steam's `Arma 2 Operation Arrowhead 224580` folder to the real Operation Arrowhead install, so Steam can find `ArmA2OA_BE.exe`. If the DayZ folder already has its own copy of the game, that copy is left alone. If linking is not possible, the game files are copied.
 - Writes `steam_appid.txt` as `224580` so a DayZ Mod launch joins DayZ servers instead of dropping with Session lost. A previous file is saved as `steam_appid.txt.bak`. The DayZ Epoch shortcut writes `33930` when it starts, which is the app id Epoch uses.
@@ -20,7 +20,7 @@ Then run `DayZModClassicPatcher.exe` and press **Patch**. **Play DayZ** joins Da
 - Moves the old corepatch files Bohemia names for the "You were kicked off the game" error into `dayzmod-patcher-backup`. A root `AddOns` folder inside Operation Arrowhead is moved there too. The real addons stay in the Arma 2 folder and in `Expansion\Addons`.
 - Installs Visual C++ 2010 x86 and Visual C++ 2015-2022 x86 when they are missing.
 - On Windows 11 24H2 and later, installs Bohemia's Windows 11 BattlEye launcher and BattlEye folder. That is the "Windows cannot access the specified device, path, or file" error. The fix is included with the patcher because the wiki download asks programs to pass a browser check. The previous launcher is saved as `ArmA2OA_BE.exe.before-win11-fix`. A newer archive placed next to the program is used instead of the included copy.
-- Downloads the official DayZ Epoch 1.0.7.1 client, about 4.3 GB, and installs `@DayZ_Epoch` next to the game. That pack includes the weapons and vehicles an Epoch server requires. The signature key is copied into `Keys` when the pack contains it.
+- Downloads the official DayZ Epoch 1.0.7.1 client, about 4.3 GB, and installs `@DayZ_Epoch` next to the game. That pack includes the weapons and vehicles an Epoch server requires. The signature key is copied into `Keys` when the pack contains it. Stock Epoch leaves `dayz_code.pbo` signed with `DayZEpoch1071`. DGO Epoch replaces that file with the signed pack from DayZ-Epoch-DGO-Edition and saves the official file so Stock Epoch can put it back. If that saved copy is missing, Stock Epoch reads the official file out of the client archive.
 - Adds a **DayZ Mod** shortcut and a **DayZ Epoch** shortcut on the desktop. DayZ Mod loads `@DayZ` and lists DayZ Mod servers. DayZ Epoch loads `@DayZ_Epoch` and lists Epoch servers. On a PC with at least 4 GB of memory, both pass `-maxMem=2047`. That is the highest value this 32-bit engine accepts. Without it, the game picks somewhere from 512 MB to 1536 MB on its own.
 
 The game executable itself is not modified. Patch does not ask Steam to run as administrator.

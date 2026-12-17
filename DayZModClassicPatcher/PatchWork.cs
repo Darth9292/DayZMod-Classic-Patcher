@@ -49,13 +49,13 @@ namespace DayZModClassicPatcher
                 && !SamePath(layout.Arrowhead, layout.SteamDayzFolder))
             {
                 if (!Directory.Exists(layout.SteamDayzFolder))
-                    lines.Add("Steam looks for a second folder named Arma 2 Operation Arrowhead 224580. Patch links it to the real game.");
+                    lines.Add("Steam looks for a second folder named Arma 2 Operation Arrowhead 224580. Stock Epoch or DGO Epoch links it to the real game.");
                 else if (InstallLayout.IsReparsePoint(layout.SteamDayzFolder))
                     lines.Add("Steam's DayZ folder is linked to Operation Arrowhead.");
                 else if (InstallLayout.HasFile(layout.SteamDayzFolder, "ArmA2OA_BE.exe") || InstallLayout.HasFile(layout.SteamDayzFolder, "ArmA2OA.exe"))
                     lines.Add("Steam's DayZ folder is a separate copy of the game.");
                 else
-                    lines.Add("Steam's DayZ folder has no game executable. Patch links it to the real game.");
+                    lines.Add("Steam's DayZ folder has no game executable. Stock Epoch or DGO Epoch links it to the real game.");
             }
 
             if (layout.Arrowhead != null)
@@ -71,18 +71,22 @@ namespace DayZModClassicPatcher
                     lines.Add(missing.Length == 0
                         ? "DayZ Epoch 1.0.7.1 is installed, including the weapons and vehicles those servers require."
                         : "DayZ Epoch is installed, but these addons are missing: " + missing + ".");
-                    lines.Add(HasDgoClient(Path.Combine(epochFolder, "@DayZ_Epoch"))
-                        ? "The DGO dayz_code.pbo from DayZ-Epoch-DGO-Edition is installed."
-                        : "Patch downloads the DGO dayz_code.pbo from DayZ-Epoch-DGO-Edition.");
+                    string epochMod = Path.Combine(epochFolder, "@DayZ_Epoch");
+                    if (HasDgoClient(epochMod))
+                        lines.Add("The DGO Edition pack is installed. A normal Epoch server rejects this dayz_code.pbo. Press Stock Epoch to restore the official pack.");
+                    else if (HasOfficialClient(epochMod))
+                        lines.Add("The official Epoch pack is installed. A DGO server needs the DGO Epoch button.");
+                    else
+                        lines.Add("dayz_code.pbo has no Epoch signature. Press Stock Epoch or DGO Epoch.");
                 }
                 else
                 {
-                    lines.Add("DayZ Epoch 1.0.7.1 is not installed. Patch downloads the client and adds a DayZ Epoch shortcut.");
+                    lines.Add("DayZ Epoch 1.0.7.1 is not installed. Stock Epoch or DGO Epoch downloads the client and adds a DayZ Epoch shortcut.");
                 }
                 lines.Add("The DayZ Mod shortcut writes steam_appid.txt as 224580 when it starts. The DayZ Epoch shortcut writes 33930.");
                 lines.Add(SteamApiStatus(layout));
                 if (RootAddons(layout.Arrowhead) != null)
-                    lines.Add("Operation Arrowhead has an AddOns folder in the game root. That copy can get you kicked. Patch moves it aside.");
+                    lines.Add("Operation Arrowhead has an AddOns folder in the game root. That copy can get you kicked. Stock Epoch or DGO Epoch moves it aside.");
             }
 
             lines.Add(SteamClientStatus(layout));
@@ -96,10 +100,10 @@ namespace DayZModClassicPatcher
                 : "Operation Arrowhead has not been opened yet. Play opens it once so BattlEye can install.");
             lines.Add(RuntimeInstalled(@"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\10.0\VC\VCRedist\x86")
                 ? "Visual C++ 2010 x86 is installed."
-                : "Visual C++ 2010 x86 is missing. Patch installs it.");
+                : "Visual C++ 2010 x86 is missing. Stock Epoch or DGO Epoch installs it.");
             lines.Add(RuntimeInstalled(@"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86")
                 ? "Visual C++ 2015-2022 x86 is installed."
-                : "Visual C++ 2015-2022 x86 is missing. Patch installs it.");
+                : "Visual C++ 2015-2022 x86 is missing. Stock Epoch or DGO Epoch installs it.");
             lines.Add(PlentyOfMemory()
                 ? "Play asks the game to use 2047 MB, the most this 32-bit engine allows."
                 : "This PC has under 4 GB of memory, so the game keeps its automatic memory limit.");
@@ -108,11 +112,11 @@ namespace DayZModClassicPatcher
             if (build >= 26100)
             {
                 if (layout.Arrowhead == null)
-                    lines.Add("Patch installs Bohemia's Windows 11 BattlEye launcher after Operation Arrowhead is installed.");
+                    lines.Add("Stock Epoch or DGO Epoch installs Bohemia's Windows 11 BattlEye launcher after Operation Arrowhead is installed.");
                 else if (BattlEyeLauncherInstalled(layout))
                     lines.Add("Bohemia's Windows 11 BattlEye launcher is installed.");
                 else
-                    lines.Add("Windows cannot open the current BattlEye launcher. Patch replaces it with Bohemia's Windows 11 fix.");
+                    lines.Add("Windows cannot open the current BattlEye launcher. Stock Epoch or DGO Epoch replaces it with Bohemia's Windows 11 fix.");
             }
             else
             {
@@ -120,12 +124,12 @@ namespace DayZModClassicPatcher
             }
 
             if (CorepatchFiles(layout).Count > 0)
-                lines.Add("Old corepatch files are still in the game. They can get you kicked. Patch moves them aside.");
+                lines.Add("Old corepatch files are still in the game. They can get you kicked. Stock Epoch or DGO Epoch moves them aside.");
 
             return lines;
         }
 
-        public static void Patch(Action<string> log)
+        public static void Patch(Action<string> log, bool dgoEdition)
         {
             InstallLayout layout = InstallLayout.Find();
             if (layout.Arrowhead == null)
@@ -145,7 +149,7 @@ namespace DayZModClassicPatcher
             MoveRootAddons(layout, log);
             InstallRuntimes(log);
             ApplyBattlEyeFix(layout, log);
-            bool epoch = InstallEpoch(layout, log);
+            bool epoch = InstallEpoch(layout, log, dgoEdition);
             try
             {
                 WriteLauncher(layout, epoch, log);
@@ -155,8 +159,10 @@ namespace DayZModClassicPatcher
                 log("Could not create the desktop shortcut: " + ex.Message);
             }
             log(epoch
-                ? "Patch finished. DayZ Mod and DayZ Epoch each have a desktop shortcut."
-                : "Patch finished. The DayZ Mod shortcut is on the desktop.");
+                ? (dgoEdition
+                    ? "DGO Epoch finished. DayZ Mod and DayZ Epoch each have a desktop shortcut. A normal Epoch server rejects this client."
+                    : "Stock Epoch finished. DayZ Mod and DayZ Epoch each have a desktop shortcut. A normal Epoch server can accept this client.")
+                : "Finished. The DayZ Mod shortcut is on the desktop.");
         }
 
         public static void PlayDayZ(Action<string> log)
@@ -213,21 +219,29 @@ namespace DayZModClassicPatcher
             string exe = InstallLayout.FindFile(folder, "ArmA2OA_BE.exe") ?? InstallLayout.FindFile(folder, "ArmA2OA.exe");
             if (exe == null)
             {
-                log("The game executable is still missing. Press Patch.");
+                log("The game executable is still missing. Press Stock Epoch or DGO Epoch.");
                 return;
             }
 
             string name = epoch ? "DayZ Epoch" : "DayZ Mod";
             if (epoch && !HasEpoch(folder))
             {
-                log("DayZ Epoch is not installed yet. Press Patch and leave it until the client download finishes.");
+                log("DayZ Epoch is not installed yet. Press Stock Epoch or DGO Epoch and leave it until the client download finishes.");
                 return;
             }
 
-            if (epoch && !HasDgoClient(Path.Combine(folder, "@DayZ_Epoch")))
+            if (epoch)
             {
-                if (!ApplyDgoClient(folder, log))
+                string epochMod = Path.Combine(folder, "@DayZ_Epoch");
+                if (HasDgoClient(epochMod))
+                    log("This launch uses the DGO Edition pack. A normal Epoch server rejects this client.");
+                else if (HasOfficialClient(epochMod))
+                    log("This launch uses the official Epoch pack.");
+                else
+                {
+                    log("dayz_code.pbo has no Epoch signature. Press Stock Epoch or DGO Epoch before joining.");
                     return;
+                }
             }
 
             string appId = epoch ? EpochAppId : AppId;
@@ -544,7 +558,7 @@ namespace DayZModClassicPatcher
 
             if (Process.GetProcessesByName("ArmA2OA").Length > 0 || Process.GetProcessesByName("ArmA2OA_BE").Length > 0)
             {
-                log("Close Arma 2, then press Patch again so the BattlEye launcher can be replaced.");
+                log("Close Arma 2, then press Stock Epoch or DGO Epoch again so the BattlEye launcher can be replaced.");
                 return;
             }
 
@@ -830,7 +844,7 @@ namespace DayZModClassicPatcher
             return file;
         }
 
-        static bool InstallEpoch(InstallLayout layout, Action<string> log)
+        static bool InstallEpoch(InstallLayout layout, Action<string> log, bool dgoEdition)
         {
             string folder = layout.LaunchFolder() ?? layout.Arrowhead;
             if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
@@ -838,10 +852,7 @@ namespace DayZModClassicPatcher
             if (HasEpoch(folder))
             {
                 CopyEpochKey(Path.Combine(folder, "@DayZ_Epoch"), folder, log);
-                if (!ApplyDgoClient(folder, log))
-                    return false;
-                log("DayZ Epoch 1.0.7.1 is already installed. The DGO dayz_code.pbo is in place.");
-                return true;
+                return FinishEpochPack(folder, dgoEdition, log);
             }
 
             string root = Path.GetPathRoot(folder);
@@ -852,27 +863,9 @@ namespace DayZModClassicPatcher
                 return false;
             }
 
-            string archive = Path.Combine(CacheFolder(), "DayZ_Epoch_Client_1.0.7.1.7z");
-            if (!EpochArchiveReady(archive))
-            {
-                log("Downloading the DayZ Epoch 1.0.7.1 client, about 4.3 GB.");
-                try
-                {
-                    DownloadEpoch(EpochClientUrl, archive, log);
-                }
-                catch (Exception ex)
-                {
-                    log("The Epoch client could not be downloaded. " + ex.Message);
-                    TryDelete(archive);
-                    return false;
-                }
-            }
-            if (!EpochArchiveReady(archive))
-            {
-                log("The Epoch download was not the client archive.");
-                TryDelete(archive);
+            string archive = EnsureEpochArchive(log);
+            if (archive == null)
                 return false;
-            }
 
             string seven = EnsureSevenZip(log);
             string unpack = Path.Combine(folder, "dayzmod-patcher-epoch-unpack");
@@ -913,7 +906,7 @@ namespace DayZModClassicPatcher
             }
 
             CopyEpochKey(destination, folder, log);
-            if (!ApplyDgoClient(folder, log))
+            if (!FinishEpochPack(folder, dgoEdition, log))
                 return false;
             string missing = MissingEpochAddons(destination);
             if (missing.Length > 0)
@@ -941,10 +934,89 @@ namespace DayZModClassicPatcher
             return HasPbo(modFolder, "dayz_code.pbo.DayZEpochDGO.bisign");
         }
 
+        static bool HasOfficialClient(string modFolder)
+        {
+            return HasPbo(modFolder, "dayz_code.pbo.DayZEpoch1071.bisign");
+        }
+
+        static bool FinishEpochPack(string folder, bool dgoEdition, Action<string> log)
+        {
+            if (dgoEdition)
+            {
+                if (!ApplyDgoClient(folder, log))
+                    return false;
+                log("DayZ Epoch 1.0.7.1 is using the DGO Edition pack.");
+                return true;
+            }
+
+            if (!ApplyStockClient(folder, log))
+                return false;
+            log("DayZ Epoch 1.0.7.1 is using the official pack.");
+            return true;
+        }
+
+        static string StockCacheFolder()
+        {
+            return Path.Combine(CacheFolder(), "stock-epoch");
+        }
+
+        static bool StockCacheReady(string folder)
+        {
+            string pbo = Path.Combine(folder, "dayz_code.pbo");
+            string sign = Path.Combine(folder, "dayz_code.pbo.DayZEpoch1071.bisign");
+            return File.Exists(pbo) && new FileInfo(pbo).Length >= 30000000L
+                && File.Exists(sign) && new FileInfo(sign).Length >= 400L;
+        }
+
+        static void KeepStockCopy(string gameFolder)
+        {
+            string mod = Path.Combine(gameFolder, "@DayZ_Epoch");
+            if (HasDgoClient(mod))
+                return;
+            string pbo = FindNamed(mod, "dayz_code.pbo");
+            string sign = FindNamed(mod, "dayz_code.pbo.DayZEpoch1071.bisign");
+            if (pbo == null || sign == null)
+                return;
+            if (new FileInfo(pbo).Length < 30000000L || new FileInfo(sign).Length < 400L)
+                return;
+            string cache = StockCacheFolder();
+            if (StockCacheReady(cache))
+                return;
+            Directory.CreateDirectory(cache);
+            File.Copy(pbo, Path.Combine(cache, "dayz_code.pbo"), true);
+            File.Copy(sign, Path.Combine(cache, "dayz_code.pbo.DayZEpoch1071.bisign"), true);
+        }
+
+        static void RemoveDgoKey(string gameFolder)
+        {
+            TryDelete(Path.Combine(gameFolder, "Keys", "DayZEpochDGO.bikey"));
+        }
+
+        static bool ApplyStockClient(string gameFolder, Action<string> log)
+        {
+            string mod = Path.Combine(gameFolder, "@DayZ_Epoch");
+            KeepStockCopy(gameFolder);
+            if (HasOfficialClient(mod) && !HasDgoClient(mod))
+            {
+                RemoveDgoKey(gameFolder);
+                log("The official Epoch dayz_code.pbo is already installed.");
+                return true;
+            }
+
+            string cache = StockCacheFolder();
+            if (!StockCacheReady(cache) && !ExtractOfficialCode(cache, log))
+                return false;
+            PlacePbo(mod, "dayz_code.pbo", Path.Combine(cache, "dayz_code.pbo"), Path.Combine(cache, "dayz_code.pbo.DayZEpoch1071.bisign"));
+            RemoveDgoKey(gameFolder);
+            log("Restored the official Epoch dayz_code.pbo. A normal Epoch server can accept this client.");
+            return true;
+        }
+
         static bool ApplyDgoClient(string gameFolder, Action<string> log)
         {
             try
             {
+                KeepStockCopy(gameFolder);
                 string folder = Path.Combine(CacheFolder(), "dgo-epoch");
                 Directory.CreateDirectory(folder);
                 string code = DownloadChanged(DgoBase + "%40DayZ_Epoch/addons/dayz_code.pbo", Path.Combine(folder, "dayz_code.pbo"), 30000000L, "dayz_code.pbo", log);
@@ -1056,7 +1128,7 @@ namespace DayZModClassicPatcher
                 Directory.CreateDirectory(addons);
             }
 
-            string signature = Path.Combine(addons, pboName + ".DayZEpochDGO.bisign");
+            string signature = Path.Combine(addons, Path.GetFileName(sourceSign));
             File.Copy(sourcePbo, Path.Combine(addons, pboName), true);
             File.Copy(sourceSign, signature, true);
             foreach (string old in Directory.GetFiles(addons, pboName + ".*.bisign"))
@@ -1109,6 +1181,107 @@ namespace DayZModClassicPatcher
             {
                 return false;
             }
+        }
+
+        static string EnsureEpochArchive(Action<string> log)
+        {
+            string archive = Path.Combine(CacheFolder(), "DayZ_Epoch_Client_1.0.7.1.7z");
+            if (EpochArchiveReady(archive))
+                return archive;
+            log("Downloading the DayZ Epoch 1.0.7.1 client, about 4.3 GB.");
+            try
+            {
+                DownloadEpoch(EpochClientUrl, archive, log);
+            }
+            catch (Exception ex)
+            {
+                log("The Epoch client could not be downloaded. " + ex.Message);
+                TryDelete(archive);
+                return null;
+            }
+
+            if (!EpochArchiveReady(archive))
+            {
+                log("The Epoch download was not the client archive.");
+                TryDelete(archive);
+                return null;
+            }
+
+            return archive;
+        }
+
+        static bool ExtractOfficialCode(string cache, Action<string> log)
+        {
+            string archive = Path.Combine(CacheFolder(), "DayZ_Epoch_Client_1.0.7.1.7z");
+            if (!EpochArchiveReady(archive))
+            {
+                string root = Path.GetPathRoot(CacheFolder());
+                var drive = new DriveInfo(root);
+                if (drive.AvailableFreeSpace < 5000000000L)
+                {
+                    log("Restoring the official Epoch pack needs about 5 GB free on " + root + " for the client archive.");
+                    return false;
+                }
+            }
+
+            archive = EnsureEpochArchive(log);
+            if (archive == null)
+                return false;
+            string seven = EnsureSevenZip(log);
+            string unpack = Path.Combine(CacheFolder(), "stock-epoch-unpack");
+            log("Reading the official dayz_code.pbo out of the Epoch client archive. This can take several minutes.");
+            if (!ExtractStockFiles(seven, archive, unpack))
+            {
+                log("The Epoch client archive did not contain the official dayz_code.pbo.");
+                return false;
+            }
+
+            Directory.CreateDirectory(cache);
+            File.Copy(FindNamed(unpack, "dayz_code.pbo"), Path.Combine(cache, "dayz_code.pbo"), true);
+            File.Copy(FindNamed(unpack, "dayz_code.pbo.DayZEpoch1071.bisign"), Path.Combine(cache, "dayz_code.pbo.DayZEpoch1071.bisign"), true);
+            try
+            {
+                if (Directory.Exists(unpack))
+                    Directory.Delete(unpack, true);
+            }
+            catch (Exception)
+            {
+            }
+
+            return StockCacheReady(cache);
+        }
+
+        static bool ExtractStockFiles(string seven, string archive, string destination)
+        {
+            if (!ExtractStockOnce(seven, archive, destination, true)
+                && FindNamed(destination, "dayz_code.pbo.DayZEpoch1071.bisign") == null)
+            {
+                ExtractStockOnce(seven, archive, destination, false);
+            }
+
+            return FindNamed(destination, "dayz_code.pbo") != null
+                && FindNamed(destination, "dayz_code.pbo.DayZEpoch1071.bisign") != null;
+        }
+
+        static bool ExtractStockOnce(string seven, string archive, string destination, bool password)
+        {
+            try
+            {
+                if (Directory.Exists(destination))
+                    Directory.Delete(destination, true);
+            }
+            catch (Exception)
+            {
+            }
+
+            Directory.CreateDirectory(destination);
+            string args = "x -y -r";
+            if (password)
+                args += " -p" + EpochArchivePassword;
+            args += " -o\"" + destination + "\" \"" + archive + "\"";
+            args += " \"*dayz_code.pbo\" \"*dayz_code.pbo.DayZEpoch1071.bisign\"";
+            int code = Run(seven, args, null, 2700000, false);
+            return code == 0 || code == 1;
         }
 
         static void DownloadEpoch(string url, string destination, Action<string> log)
@@ -1373,7 +1546,7 @@ namespace DayZModClassicPatcher
             if (InstallLayout.HasFile(launch, "steam_api.dll"))
                 return "steam_api.dll is in the launch folder. That 32-bit library talks to Steam. This game does not use steam32.dll.";
             if (InstallLayout.HasFile(layout.Arrowhead, "steam_api.dll"))
-                return "steam_api.dll is missing from the folder Steam launches. Patch copies it from Operation Arrowhead.";
+                return "steam_api.dll is missing from the folder Steam launches. Stock Epoch or DGO Epoch copies it from Operation Arrowhead.";
             return "steam_api.dll is missing. Verify Operation Arrowhead in Steam. Do not download a replacement named steam32.dll.";
         }
 

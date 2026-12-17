@@ -11,7 +11,8 @@ namespace DayZModClassicPatcher
         readonly ListBox _checks = new ListBox();
         readonly TextBox _log = new TextBox();
         readonly Button _check = new Button();
-        readonly Button _patch = new Button();
+        readonly Button _patchStock = new Button();
+        readonly Button _patchDgo = new Button();
         readonly Button _playDayz = new Button();
         readonly Button _playEpoch = new Button();
 
@@ -20,15 +21,15 @@ namespace DayZModClassicPatcher
             Text = "DayZ Classic Patcher";
             Font = new Font("Segoe UI", 9f);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(860, 560);
-            MinimumSize = new Size(720, 480);
+            ClientSize = new Size(920, 580);
+            MinimumSize = new Size(780, 500);
 
             var intro = new Label
             {
                 Dock = DockStyle.Top,
-                Height = 96,
+                Height = 112,
                 Padding = new Padding(12, 12, 12, 0),
-                Text = "Install Arma 2, Operation Arrowhead, and the free DayZ Mod in Steam, then press Patch. Patch fixes the game, downloads DayZ Epoch 1.0.7.1, and puts a shortcut for each game on the desktop. Play DayZ lists DayZ Mod servers. Play Epoch lists Epoch servers."
+                Text = "Install Arma 2, Operation Arrowhead, and the free DayZ Mod in Steam. Stock Epoch installs the official DayZ Epoch 1.0.7.1 client, which a normal Epoch server accepts. DGO Epoch installs that client, then replaces dayz_code.pbo with the DGO Edition pack. A normal Epoch server rejects the DGO file. Both buttons fix the game and put a shortcut for each game on the desktop."
             };
             var wiki = new LinkLabel
             {
@@ -58,23 +59,28 @@ namespace DayZModClassicPatcher
                 FlowDirection = FlowDirection.LeftToRight
             };
             _check.Text = "Check";
-            _patch.Text = "Patch";
+            _patchStock.Text = "Stock Epoch";
+            _patchDgo.Text = "DGO Epoch";
             _playDayz.Text = "Play DayZ";
             _playEpoch.Text = "Play Epoch";
             _check.Width = 90;
-            _patch.Width = 90;
+            _patchStock.Width = 120;
+            _patchDgo.Width = 120;
             _playDayz.Width = 110;
             _playEpoch.Width = 110;
             _check.Height = 28;
-            _patch.Height = 28;
+            _patchStock.Height = 28;
+            _patchDgo.Height = 28;
             _playDayz.Height = 28;
             _playEpoch.Height = 28;
             _check.Click += OnCheck;
-            _patch.Click += OnPatch;
+            _patchStock.Click += OnStock;
+            _patchDgo.Click += OnDgo;
             _playDayz.Click += OnPlayDayZ;
             _playEpoch.Click += OnPlayEpoch;
             buttons.Controls.Add(_check);
-            buttons.Controls.Add(_patch);
+            buttons.Controls.Add(_patchStock);
+            buttons.Controls.Add(_patchDgo);
             buttons.Controls.Add(_playDayz);
             buttons.Controls.Add(_playEpoch);
 
@@ -93,12 +99,22 @@ namespace DayZModClassicPatcher
             WriteLog("Checked the local install.");
         }
 
-        async void OnPatch(object sender, EventArgs e)
+        async void OnStock(object sender, EventArgs e)
+        {
+            await RunPatch(false);
+        }
+
+        async void OnDgo(object sender, EventArgs e)
+        {
+            await RunPatch(true);
+        }
+
+        async Task RunPatch(bool dgoEdition)
         {
             SetBusy(true);
             try
             {
-                await Task.Run(() => PatchWork.Patch(WriteLog));
+                await Task.Run(() => PatchWork.Patch(WriteLog, dgoEdition));
             }
             catch (Exception ex)
             {
@@ -155,7 +171,8 @@ namespace DayZModClassicPatcher
         void SetBusy(bool busy)
         {
             _check.Enabled = !busy;
-            _patch.Enabled = !busy;
+            _patchStock.Enabled = !busy;
+            _patchDgo.Enabled = !busy;
             _playDayz.Enabled = !busy;
             _playEpoch.Enabled = !busy;
             UseWaitCursor = busy;
