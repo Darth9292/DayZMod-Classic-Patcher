@@ -34,6 +34,7 @@ namespace DayZModClassicPatcher
         public static List<string> Check()
         {
             var lines = new List<string>();
+            lines.Add("Keep this program. DayZ Classic Patcher " + PatchUpdate.DisplayVersion + " checks for updates when it opens and installs a newer copy by itself.");
             InstallLayout layout = InstallLayout.Find();
             lines.Add(layout.SteamExe == null
                 ? "Steam was not found."

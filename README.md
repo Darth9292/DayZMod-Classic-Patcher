@@ -8,7 +8,9 @@ You still install the games yourself in Steam:
 - Arma 2: Operation Arrowhead (app 33930)
 - Arma 2: DayZ Mod (app 224580, free)
 
-Then run `DayZModClassicPatcher.exe`. **Stock Epoch** installs the official DayZ Epoch 1.0.7.1 client, which a normal Epoch server accepts. **DGO Epoch** installs that client, then replaces `dayz_code.pbo` with the signed DGO Edition pack. A normal Epoch server rejects the DGO file. Press the other button to switch. **Play DayZ** joins DayZ Mod servers. **Play Epoch** joins Epoch servers with whichever pack is installed. The first time, either play button opens Arma 2, then Operation Arrowhead. Reach the main menu, close the game, and press the same button again.
+Then run `DayZModClassicPatcher.exe`. Keep that program. Each time it opens, it checks the latest release and installs a newer copy by itself. Later fixes arrive there. If the program is deleted, the next fix has to be downloaded by hand.
+
+**Stock Epoch** installs the official DayZ Epoch 1.0.7.1 client, which a normal Epoch server accepts. **DGO Epoch** installs that client, then replaces `dayz_code.pbo` with the signed DGO Edition pack. A normal Epoch server rejects the DGO file. Press the other button to switch. **Play DayZ** joins DayZ Mod servers. **Play Epoch** joins Epoch servers with whichever pack is installed. The first time, either play button opens Arma 2, then Operation Arrowhead. Reach the main menu, close the game, and press the same button again.
 
 ## What either Epoch button does
 

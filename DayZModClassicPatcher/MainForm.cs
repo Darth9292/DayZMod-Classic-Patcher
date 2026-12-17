@@ -15,15 +15,23 @@ namespace DayZModClassicPatcher
         readonly Button _patchDgo = new Button();
         readonly Button _playDayz = new Button();
         readonly Button _playEpoch = new Button();
+        bool _patching;
 
         public MainForm()
         {
-            Text = "DayZ Classic Patcher";
+            Text = "DayZ Classic Patcher " + PatchUpdate.DisplayVersion;
             Font = new Font("Segoe UI", 9f);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(920, 580);
-            MinimumSize = new Size(780, 500);
+            ClientSize = new Size(920, 660);
+            MinimumSize = new Size(780, 560);
 
+            var note = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 64,
+                Padding = new Padding(12, 10, 12, 0),
+                Text = "Keep this program. It checks for an update every time it opens, and a newer copy installs itself. Later fixes are delivered here. If the program is deleted, the next fix has to be downloaded by hand."
+            };
             var intro = new Label
             {
                 Dock = DockStyle.Top,
@@ -87,10 +95,60 @@ namespace DayZModClassicPatcher
             Controls.Add(_checks);
             Controls.Add(wiki);
             Controls.Add(intro);
+            Controls.Add(note);
             Controls.Add(buttons);
             Controls.Add(_log);
 
-            Load += (sender, args) => RefreshChecks();
+            Load += OnLoad;
+        }
+
+        async void OnLoad(object sender, EventArgs e)
+        {
+            RefreshChecks();
+            await CheckForUpdate();
+        }
+
+        async Task CheckForUpdate()
+        {
+            PatchUpdate.Offer offer;
+            try
+            {
+                offer = await Task.Run(() => PatchUpdate.FindNewer());
+            }
+            catch (Exception ex)
+            {
+                WriteLog("A patcher update could not be checked. This copy is " + PatchUpdate.DisplayVersion + ". " + ex.Message);
+                return;
+            }
+
+            if (offer == null)
+            {
+                WriteLog("This copy is " + PatchUpdate.DisplayVersion + ". No newer patcher is published.");
+                return;
+            }
+
+            if (_patching)
+            {
+                WriteLog("Patcher " + offer.Tag + " is published. It will install the next time this program opens.");
+                return;
+            }
+
+            SetBusy(true);
+            try
+            {
+                WriteLog("Patcher " + offer.Tag + " is published. Downloading it. This window will close, and the new copy will open.");
+                string file = await Task.Run(() => PatchUpdate.Download(offer));
+                PatchUpdate.StartReplace(file);
+                Close();
+            }
+            catch (Exception ex)
+            {
+                WriteLog("The patcher update could not be installed. " + ex.Message);
+            }
+            finally
+            {
+                SetBusy(false);
+            }
         }
 
         void OnCheck(object sender, EventArgs e)
@@ -111,6 +169,7 @@ namespace DayZModClassicPatcher
 
         async Task RunPatch(bool dgoEdition)
         {
+            _patching = true;
             SetBusy(true);
             try
             {
@@ -122,6 +181,7 @@ namespace DayZModClassicPatcher
             }
             finally
             {
+                _patching = false;
                 SetBusy(false);
                 RefreshChecks();
             }
@@ -139,6 +199,7 @@ namespace DayZModClassicPatcher
 
         async Task RunPlay(Action<Action<string>> play)
         {
+            _patching = true;
             SetBusy(true);
             try
             {
@@ -150,6 +211,7 @@ namespace DayZModClassicPatcher
             }
             finally
             {
+                _patching = false;
                 SetBusy(false);
             }
         }
