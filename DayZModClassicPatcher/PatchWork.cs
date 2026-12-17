@@ -247,20 +247,20 @@ namespace DayZModClassicPatcher
 
             string appId = epoch ? EpochAppId : AppId;
             string mod = epoch ? EpochModArgument(layout) : ModArgument(layout);
-            File.WriteAllText(Path.Combine(folder, "steam_appid.txt"), appId, PlainText);
-            string args = LaunchArguments(mod);
+            WriteGameShortcut(folder, name, mod, appId, log);
+            string command = Path.Combine(folder, name + ".cmd");
             log(PlentyOfMemory()
                 ? "Starting " + name + " with a 2047 MB memory limit. The first menu can stay black for a few minutes. Leave the window open."
                 : "Starting " + name + ". The first menu can stay black for a few minutes. Leave the window open.");
             if (epoch)
-                log("This launch lists Epoch servers.");
+                log("This launch lists Epoch servers. Mods: " + mod + ".");
             else
-                log("This launch lists DayZ Mod servers.");
+                log("This launch lists DayZ Mod servers. Mods: " + mod + ".");
+            // The desktop shortcut runs this same command file. Starting the exe through the shell drops the mod line.
             Process.Start(new ProcessStartInfo
             {
-                FileName = exe,
+                FileName = command,
                 WorkingDirectory = folder,
-                Arguments = args,
                 UseShellExecute = true
             });
         }
