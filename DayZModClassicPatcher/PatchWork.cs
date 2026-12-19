@@ -19,7 +19,7 @@ namespace DayZModClassicPatcher
         const string EpochClientUrl = "https://drive.usercontent.google.com/download?id=19iCJevU008g311vsxJNR0PjYmkSv36YK&export=download&confirm=t";
         const string EpochArchivePassword = "123456";
         const long EpochMinimumBytes = 4000000000L;
-        const string DgoBase = "https://raw.githubusercontent.com/Darth9292/DayZ-Epoch-DGO-Edition/Release_1.0.7.2/PACKEDMOD/";
+        const string DgoBase = "https://raw.githubusercontent.com/Darth9292/DayZ-Epoch-DGO-Edition/Release_1.0.7.3/PACKEDMOD/";
         const string Wiki = "https://community.bistudio.com/wiki/Arma_2:_Operation_Arrowhead:_Windows_10/11_Installation";
         const string BattlEyeFixUrl = "https://community.bistudio.com/wikidata/external-data/arma2oa/arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z";
         const string FixedLauncherHash = "f26c8c4823db745df11c41ad6d21807c5262b07c1a05be3d08e3f0798afa38ed";
@@ -76,7 +76,7 @@ namespace DayZModClassicPatcher
                         : "DayZ Epoch is installed, but these addons are missing: " + missing + ".");
                     string epochMod = Path.Combine(epochFolder, "@DayZ_Epoch");
                     if (HasDgoClient(epochMod))
-                        lines.Add("The DGO Edition 1.0.7.2 pack is installed.");
+                        lines.Add("The DGO Edition 1.0.7.3 pack is installed.");
                     else if (HasOfficialClient(epochMod))
                         lines.Add("The official Epoch pack is installed. Press DGO Epoch to install the DGO pack.");
                     else
@@ -1046,7 +1046,7 @@ namespace DayZModClassicPatcher
         {
             if (!ApplyDgoClient(folder, log))
                 return false;
-            log("DayZ Epoch is using the DGO Edition 1.0.7.2 pack.");
+            log("DayZ Epoch is using the DGO Edition 1.0.7.3 pack.");
             return true;
         }
 
@@ -1065,7 +1065,7 @@ namespace DayZModClassicPatcher
                 string keys = Path.Combine(gameFolder, "Keys");
                 Directory.CreateDirectory(keys);
                 File.Copy(key, Path.Combine(keys, "DayZEpochDGO.bikey"), true);
-                log("Installed the DGO Edition 1.0.7.2 dayz_code.pbo and mod.cpp from DayZ-Epoch-DGO-Edition.");
+                log("Installed the DGO Edition 1.0.7.3 dayz_code.pbo and mod.cpp from DayZ-Epoch-DGO-Edition.");
                 return true;
             }
             catch (Exception ex)
