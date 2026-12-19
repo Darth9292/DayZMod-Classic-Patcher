@@ -52,13 +52,13 @@ namespace DayZModClassicPatcher
                 && !SamePath(layout.Arrowhead, layout.SteamDayzFolder))
             {
                 if (!Directory.Exists(layout.SteamDayzFolder))
-                    lines.Add("Steam looks for a second folder named Arma 2 Operation Arrowhead 224580. DGO Epoch links it to the real game.");
+                    lines.Add("Steam looks for a second folder named Arma 2 Operation Arrowhead 224580. Play DayZ and DGO Epoch link it to the real game.");
                 else if (InstallLayout.IsReparsePoint(layout.SteamDayzFolder))
                     lines.Add("Steam's DayZ folder is linked to Operation Arrowhead.");
                 else if (InstallLayout.HasFile(layout.SteamDayzFolder, "ArmA2OA_BE.exe") || InstallLayout.HasFile(layout.SteamDayzFolder, "ArmA2OA.exe"))
                     lines.Add("Steam's DayZ folder is a separate copy of the game.");
                 else
-                    lines.Add("Steam's DayZ folder has no game executable. DGO Epoch links it to the real game.");
+                    lines.Add("Steam's DayZ folder has no game executable. Play DayZ and DGO Epoch link it to the real game.");
             }
 
             if (layout.Arrowhead != null)
@@ -103,10 +103,10 @@ namespace DayZModClassicPatcher
                 : "Operation Arrowhead has not been opened yet. Play opens it once so BattlEye can install.");
             lines.Add(RuntimeInstalled(@"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\10.0\VC\VCRedist\x86")
                 ? "Visual C++ 2010 x86 is installed."
-                : "Visual C++ 2010 x86 is missing. DGO Epoch installs it.");
+                : "Visual C++ 2010 x86 is missing. Play DayZ and DGO Epoch install it.");
             lines.Add(RuntimeInstalled(@"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86")
                 ? "Visual C++ 2015-2022 x86 is installed."
-                : "Visual C++ 2015-2022 x86 is missing. DGO Epoch installs it.");
+                : "Visual C++ 2015-2022 x86 is missing. Play DayZ and DGO Epoch install it.");
             lines.Add(PlentyOfMemory()
                 ? "Play asks the game to use 2047 MB, the most this 32-bit engine allows."
                 : "This PC has under 4 GB of memory, so the game keeps its automatic memory limit.");
@@ -115,11 +115,11 @@ namespace DayZModClassicPatcher
             if (build >= 26100)
             {
                 if (layout.Arrowhead == null)
-                    lines.Add("DGO Epoch installs Bohemia's Windows 11 BattlEye launcher after Operation Arrowhead is installed.");
+                    lines.Add("Play DayZ and DGO Epoch install Bohemia's Windows 11 BattlEye launcher after Operation Arrowhead is installed.");
                 else if (BattlEyeLauncherInstalled(layout))
                     lines.Add("Bohemia's Windows 11 BattlEye launcher is installed.");
                 else
-                    lines.Add("Windows cannot open the current BattlEye launcher. DGO Epoch replaces it with Bohemia's Windows 11 fix.");
+                    lines.Add("Windows cannot open the current BattlEye launcher. Play DayZ and DGO Epoch replace it with Bohemia's Windows 11 fix.");
             }
             else
             {
@@ -127,7 +127,7 @@ namespace DayZModClassicPatcher
             }
 
             if (HasOaCorepatch(layout))
-                lines.Add("CorePatch is in the game. DayZ Epoch loads it. The DayZ Mod shortcut moves it aside so DayZ Mod does not kick you.");
+                lines.Add("CorePatch is in the game. DayZ Epoch loads it. Play DayZ and the DayZ Mod shortcut move it aside so DayZ Mod does not kick you.");
             else if (CorepatchBackupPresent(layout))
                 lines.Add("CorePatch is stored in dayzmod-patcher-backup. Play Epoch and the DayZ Epoch shortcut put it back before the game starts.");
             else if (layout.LaunchFolder() != null && HasEpoch(layout.LaunchFolder() ?? layout.Arrowhead))
@@ -224,16 +224,43 @@ namespace DayZModClassicPatcher
                 return;
             }
 
+            if (!epoch)
+            {
+                PrepareDayZClient(layout, log);
+                layout = InstallLayout.Find();
+            }
+
             EnsureSteam(layout, log);
             string folder = layout.LaunchFolder();
             string exe = InstallLayout.FindFile(folder, "ArmA2OA_BE.exe") ?? InstallLayout.FindFile(folder, "ArmA2OA.exe");
             if (exe == null)
             {
-                log("The game executable is still missing. Press DGO Epoch.");
+                log(epoch
+                    ? "The game executable is still missing. Press DGO Epoch."
+                    : "The game executable is still missing. Verify Operation Arrowhead in Steam.");
                 return;
             }
 
             string name = epoch ? "DayZ Epoch" : "DayZ Mod";
+            if (!epoch)
+            {
+                string token = InstallLayout.DayzToken(folder) ?? InstallLayout.DayzToken(layout.Arrowhead);
+                if (token == null)
+                {
+                    log("The DayZ mod folder is missing. Install the free Arma 2 DayZ Mod (app 224580) in Steam.");
+                    return;
+                }
+
+                MoveCorepatch(layout, log);
+                if (CorepatchFiles(layout).Count > 0)
+                {
+                    log("CorePatch is still in the game. DayZ Mod kicks that client. Close anything using those files, then press Play DayZ again.");
+                    return;
+                }
+
+                log("CorePatch is out of the game. DayZ Mod does not load it.");
+            }
+
             if (epoch && !HasEpoch(folder))
             {
                 log("DayZ Epoch is not installed yet. Press DGO Epoch and leave it until the client download finishes.");
@@ -285,6 +312,31 @@ namespace DayZModClassicPatcher
                 WorkingDirectory = folder,
                 UseShellExecute = true
             });
+        }
+
+        static void PrepareDayZClient(InstallLayout layout, Action<string> log)
+        {
+            if (layout == null || layout.Arrowhead == null)
+                return;
+
+            LinkSteamFolder(layout, log);
+            layout = InstallLayout.Find();
+            EnsureSteamApi(layout, log);
+            WriteAppId(layout.Arrowhead, log);
+            if (!string.IsNullOrEmpty(layout.SteamDayzFolder) && Directory.Exists(layout.SteamDayzFolder))
+                WriteAppId(layout.SteamDayzFolder, log);
+            WriteRegistry(layout, log);
+            MoveRootAddons(layout, log);
+            InstallRuntimes(log);
+            ApplyBattlEyeFix(layout, log);
+            try
+            {
+                WriteLauncher(layout, HasEpoch(layout.LaunchFolder() ?? layout.Arrowhead), log);
+            }
+            catch (Exception ex)
+            {
+                log("Could not create the desktop shortcut: " + ex.Message);
+            }
         }
 
         static void LinkSteamFolder(InstallLayout layout, Action<string> log)
@@ -1507,8 +1559,8 @@ namespace DayZModClassicPatcher
             string cmdPath = Path.Combine(folder, title + ".cmd");
             string scriptPath = Path.Combine(folder, title + ".launcher.ps1");
             bool epochShortcut = title == "DayZ Epoch";
-            string token = epochShortcut ? "@DayZ_Epoch" : "@DayZ";
-            string other = epochShortcut ? "@DayZ" : "@DayZ_Epoch";
+            string token = epochShortcut ? "@DayZ_Epoch" : (InstallLayout.DayzToken(folder) ?? "@DayZ");
+            string other = epochShortcut ? (InstallLayout.DayzToken(folder) ?? "@DayZ") : "@DayZ_Epoch";
             string modName = epochShortcut ? "DayZ Epoch" : "ArmA 2: DayZ Mod";
             string otherName = epochShortcut ? "ArmA 2: DayZ Mod" : "DayZ Epoch";
             string modFolder = Path.Combine(folder, token);
@@ -1524,6 +1576,7 @@ namespace DayZModClassicPatcher
             string cmd = "@echo off\r\n"
                 + "cd /d \"%~dp0\"\r\n"
                 + "powershell -NoProfile -WindowStyle Hidden -File \"%~dp0" + title + ".launcher.ps1\"\r\n"
+                + "if errorlevel 1 exit /b 1\r\n"
                 + "<nul set /p=" + appId + ">steam_appid.txt\r\n"
                 + "start \"\" \"%~dp0ArmA2OA_BE.exe\" " + LaunchArguments(modArgument) + "\r\n";
             File.WriteAllText(cmdPath, cmd, PlainText);
@@ -1571,6 +1624,7 @@ namespace DayZModClassicPatcher
                     + "  Move-CorepatchFile (Join-Path $a2Backup ($name + '.bak')) (Join-Path $a2Live $name)\r\n"
                     + "  Move-CorepatchFile (Join-Path $a2 $name) (Join-Path $a2Live $name)\r\n"
                     + "}\r\n"
+                    + "if (-not (Test-Path -LiteralPath (Join-Path $oaLive 'corepatch.pbo'))) { exit 1 }\r\n"
                 : "function Move-CorepatchAside($live, $backup) {\r\n"
                     + "  if (Test-Path -LiteralPath $live) {\r\n"
                     + "    $dir = Split-Path -Parent $backup\r\n"
@@ -1591,7 +1645,10 @@ namespace DayZModClassicPatcher
                     + "foreach ($name in @('corepatch_a2.pbo','corepatch_a2.pbo.bi.bisign','corepatch_a2.pbo.bi2.bisign')) {\r\n"
                     + "  Move-CorepatchAside (Join-Path $a2Live $name) (Join-Path $a2Backup $name)\r\n"
                     + "  Move-CorepatchAside (Join-Path $a2 $name) (Join-Path $a2Backup $name)\r\n"
-                    + "}\r\n";
+                    + "}\r\n"
+                    + "if (Test-Path -LiteralPath (Join-Path $oaLive 'corepatch.pbo')) { exit 1 }\r\n"
+                    + "if (Test-Path -LiteralPath (Join-Path $a2Live 'corepatch_a2.pbo')) { exit 1 }\r\n"
+                    + "if (Test-Path -LiteralPath (Join-Path $a2 'corepatch_a2.pbo')) { exit 1 }\r\n";
             return move;
         }
 
