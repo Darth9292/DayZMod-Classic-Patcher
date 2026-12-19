@@ -24,6 +24,12 @@ namespace DayZModClassicPatcher
         const string BattlEyeFixUrl = "https://community.bistudio.com/wikidata/external-data/arma2oa/arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z";
         const string FixedLauncherHash = "f26c8c4823db745df11c41ad6d21807c5262b07c1a05be3d08e3f0798afa38ed";
         const string SevenZipHash = "256feca8e274e5da655e2a284fabafd9f554365eb164862089dacd4e8276d282";
+        const string BattlEyeFixHash = "155452ba9b6aac9d355ea18489ea4959e3645bd163d523c0d7553442524e2b8e";
+        const string EpochArchiveHash = "9eb090d960db714bc59932d73f1df7c5e331b50ba830e5b84e95887a5c901678";
+        const string CodePboHash = "51896a8742efd0a0b5211dff3972af7ccdf333613a53522001370c7a006dec59";
+        const string CodeSignHash = "5580de91a7f806c387f20a8f8fc4a2b416ee32a4f14bdb556e3d3d64cd56e53d";
+        const string DgoKeyHash = "93c1ebd5b920546e84d4dd18f9c2ed5fa4d133c1f7ec087f0683e99a485bb4d5";
+        const string ModCppHash = "d4a664b5bc366f380a96da59334b42af07d82b7224f6b00fefe88c3a2dd4151b";
         static readonly Encoding PlainText = new UTF8Encoding(false);
 
         static readonly string[] FixNames =
@@ -75,6 +81,7 @@ namespace DayZModClassicPatcher
                         ? "DayZ Epoch is installed, including the weapons and vehicles those servers require."
                         : "DayZ Epoch is installed, but these addons are missing: " + missing + ".");
                     string epochMod = Path.Combine(epochFolder, "@DayZ_Epoch");
+                    LoadPackSums();
                     if (HasDgoClient(epochMod))
                         lines.Add("The DGO Edition 1.0.7.3 pack is installed.");
                     else if (HasOfficialClient(epochMod))
@@ -145,6 +152,12 @@ namespace DayZModClassicPatcher
             if (layout.Arrowhead == null)
             {
                 log("Install Arma 2: Operation Arrowhead in Steam first.");
+                return;
+            }
+
+            if (GameRunning())
+            {
+                log("Close Arma 2 first. CorePatch cannot be moved while the game is open, and a partial move leaves unsigned files in the running client.");
                 return;
             }
 
@@ -224,6 +237,12 @@ namespace DayZModClassicPatcher
                 return;
             }
 
+            if (GameRunning())
+            {
+                log("Close Arma 2 first. CorePatch cannot be moved while the game is open, and a partial move leaves unsigned files in the running client.");
+                return;
+            }
+
             if (!epoch)
             {
                 PrepareDayZClient(layout, log);
@@ -287,6 +306,12 @@ namespace DayZModClassicPatcher
                 if (!HasOaCorepatch(layout))
                 {
                     log("DayZ Epoch needs CorePatch in Expansion\\Addons. Install CorePatch, then press Play Epoch again.");
+                    return;
+                }
+
+                if (!CorepatchSigned(layout))
+                {
+                    log("CorePatch is in the game, but its signature files are missing. Press Play Epoch again after the signatures are back.");
                     return;
                 }
 
@@ -514,22 +539,38 @@ namespace DayZModClassicPatcher
 
         static void MoveCorepatch(InstallLayout layout, Action<string> log)
         {
+            var moved = new List<string[]>();
             foreach (string file in CorepatchFiles(layout))
             {
                 try
                 {
-                string root = IsUnder(file, layout.Arma2) ? layout.Arma2 : layout.Arrowhead;
+                    string root = CorepatchRoot(layout, file);
                     string relative = file.Substring(root.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                     string backup = Path.Combine(root, "dayzmod-patcher-backup", relative);
                     Directory.CreateDirectory(Path.GetDirectoryName(backup));
                     if (File.Exists(backup))
                         backup = backup + ".bak";
                     File.Move(file, backup);
+                    moved.Add(new[] { backup, file, relative });
                     log("Moved " + relative + " out of the game. It is in dayzmod-patcher-backup.");
                 }
                 catch (Exception ex)
                 {
                     log("Could not move " + file + ": " + ex.Message);
+                    for (int i = moved.Count - 1; i >= 0; i--)
+                    {
+                        try
+                        {
+                            if (File.Exists(moved[i][0]) && !File.Exists(moved[i][1]))
+                                File.Move(moved[i][0], moved[i][1]);
+                        }
+                        catch (Exception restoreEx)
+                        {
+                            log("Could not put " + moved[i][2] + " back: " + restoreEx.Message);
+                        }
+                    }
+
+                    return;
                 }
             }
         }
@@ -543,13 +584,52 @@ namespace DayZModClassicPatcher
             AddIfExists(files, layout.Arma2, "corepatch_a2.pbo");
             AddIfExists(files, layout.Arma2, "corepatch_a2.pbo.bi.bisign");
             AddIfExists(files, layout.Arma2, "corepatch_a2.pbo.bi2.bisign");
-            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch.pbo"));
-            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch.pbo.bi.bisign"));
-            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch.pbo.bi2.bisign"));
-            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch2.pbo"));
-            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch2.pbo.bi.bisign"));
-            AddIfExists(files, layout.Arrowhead, Path.Combine("Expansion", "Addons", "corepatch2.pbo.bi2.bisign"));
+            foreach (string root in OaRoots(layout))
+            {
+                AddIfExists(files, root, Path.Combine("Expansion", "Addons", "corepatch.pbo"));
+                AddIfExists(files, root, Path.Combine("Expansion", "Addons", "corepatch.pbo.bi.bisign"));
+                AddIfExists(files, root, Path.Combine("Expansion", "Addons", "corepatch.pbo.bi2.bisign"));
+                AddIfExists(files, root, Path.Combine("Expansion", "Addons", "corepatch2.pbo"));
+                AddIfExists(files, root, Path.Combine("Expansion", "Addons", "corepatch2.pbo.bi.bisign"));
+                AddIfExists(files, root, Path.Combine("Expansion", "Addons", "corepatch2.pbo.bi2.bisign"));
+            }
             return files;
+        }
+
+        static List<string> OaRoots(InstallLayout layout)
+        {
+            var roots = new List<string>();
+            if (layout == null)
+                return roots;
+            AddOaRoot(roots, layout.LaunchFolder());
+            AddOaRoot(roots, layout.Arrowhead);
+            if (!string.IsNullOrEmpty(layout.SteamDayzFolder) && Directory.Exists(layout.SteamDayzFolder) && !InstallLayout.IsReparsePoint(layout.SteamDayzFolder))
+                AddOaRoot(roots, layout.SteamDayzFolder);
+            return roots;
+        }
+
+        static void AddOaRoot(List<string> roots, string folder)
+        {
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+                return;
+            foreach (string existing in roots)
+            {
+                if (SamePath(existing, folder))
+                    return;
+            }
+            roots.Add(folder);
+        }
+
+        static string CorepatchRoot(InstallLayout layout, string file)
+        {
+            if (IsUnder(file, layout.Arma2))
+                return layout.Arma2;
+            foreach (string root in OaRoots(layout))
+            {
+                if (IsUnder(file, root))
+                    return root;
+            }
+            return layout.Arrowhead;
         }
 
         static void AddIfExists(List<string> files, string root, string relative)
@@ -563,17 +643,49 @@ namespace DayZModClassicPatcher
 
         static bool HasOaCorepatch(InstallLayout layout)
         {
-            if (layout == null || string.IsNullOrEmpty(layout.Arrowhead))
+            if (layout == null)
                 return false;
-            string path = Path.Combine(layout.Arrowhead, "Expansion", "Addons", "corepatch.pbo");
+            string folder = layout.LaunchFolder() ?? layout.Arrowhead;
+            if (string.IsNullOrEmpty(folder))
+                return false;
+            string path = Path.Combine(folder, "Expansion", "Addons", "corepatch.pbo");
             return File.Exists(path) && new FileInfo(path).Length > 1000000L;
+        }
+
+        static bool CorepatchSigned(InstallLayout layout)
+        {
+            if (!HasOaCorepatch(layout))
+                return false;
+            string oaRoot = layout.LaunchFolder() ?? layout.Arrowhead;
+            string oa = Path.Combine(oaRoot, "Expansion", "Addons");
+            if (!File.Exists(Path.Combine(oa, "corepatch.pbo.bi.bisign")) && !File.Exists(Path.Combine(oa, "corepatch.pbo.bi2.bisign")))
+                return false;
+            if (layout.Arma2 == null)
+                return true;
+            string a2 = Path.Combine(layout.Arma2, "Addons", "corepatch_a2.pbo");
+            if (!File.Exists(a2))
+                a2 = Path.Combine(layout.Arma2, "corepatch_a2.pbo");
+            if (!File.Exists(a2))
+                return true;
+            string bisign = a2 + ".bi.bisign";
+            string bisign2 = a2 + ".bi2.bisign";
+            return File.Exists(bisign) || File.Exists(bisign2);
+        }
+
+        static bool GameRunning()
+        {
+            return Process.GetProcessesByName("ArmA2OA").Length > 0
+                || Process.GetProcessesByName("ArmA2OA_BE").Length > 0
+                || Process.GetProcessesByName("arma2").Length > 0;
         }
 
         static bool CorepatchBackupPresent(InstallLayout layout)
         {
-            if (layout.Arrowhead != null
-                && File.Exists(Path.Combine(layout.Arrowhead, "dayzmod-patcher-backup", "Expansion", "Addons", "corepatch.pbo")))
-                return true;
+            foreach (string root in OaRoots(layout))
+            {
+                if (File.Exists(Path.Combine(root, "dayzmod-patcher-backup", "Expansion", "Addons", "corepatch.pbo")))
+                    return true;
+            }
             if (layout.Arma2 != null
                 && File.Exists(Path.Combine(layout.Arma2, "dayzmod-patcher-backup", "Addons", "corepatch_a2.pbo")))
                 return true;
@@ -584,11 +696,14 @@ namespace DayZModClassicPatcher
         {
             if (layout == null)
                 return;
-            RestoreCorepatchFolder(
-                layout.Arrowhead,
-                Path.Combine("Expansion", "Addons"),
-                new[] { "corepatch.pbo", "corepatch.pbo.bi.bisign", "corepatch.pbo.bi2.bisign", "corepatch2.pbo", "corepatch2.pbo.bi.bisign", "corepatch2.pbo.bi2.bisign" },
-                log);
+            foreach (string root in OaRoots(layout))
+            {
+                RestoreCorepatchFolder(
+                    root,
+                    Path.Combine("Expansion", "Addons"),
+                    new[] { "corepatch.pbo", "corepatch.pbo.bi.bisign", "corepatch.pbo.bi2.bisign", "corepatch2.pbo", "corepatch2.pbo.bi.bisign", "corepatch2.pbo.bi2.bisign" },
+                    log);
+            }
             RestoreCorepatchFolder(
                 layout.Arma2,
                 "AddOns",
@@ -616,12 +731,21 @@ namespace DayZModClassicPatcher
                 return;
             string source = Path.Combine(root, sourceRelative);
             string dest = Path.Combine(root, destRelative);
-            if (!File.Exists(source) || File.Exists(dest))
+            if (!File.Exists(source))
                 return;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                File.Move(source, dest);
+                if (File.Exists(dest))
+                {
+                    if (string.Equals(Sha256File(dest), Sha256File(source), StringComparison.OrdinalIgnoreCase))
+                        return;
+                    File.Copy(source, dest, true);
+                }
+                else
+                {
+                    File.Move(source, dest);
+                }
                 log("Put " + destRelative + " back so DayZ Epoch can load CorePatch.");
             }
             catch (Exception ex)
@@ -722,7 +846,7 @@ namespace DayZModClassicPatcher
             }
 
             string archive = ResolveFixArchive(log);
-            if (archive == null)
+            if (archive == null || !string.Equals(Sha256File(archive), BattlEyeFixHash, StringComparison.OrdinalIgnoreCase))
             {
                 log("Bohemia's Windows 11 BattlEye fix is not available.");
                 log("The page is " + Wiki);
@@ -751,6 +875,12 @@ namespace DayZModClassicPatcher
             }
 
             string sourceGame = Path.GetDirectoryName(battlEye);
+            string extractedLauncher = InstallLayout.FindFile(sourceGame, "ArmA2OA_BE.exe");
+            if (extractedLauncher == null || !string.Equals(Sha256File(extractedLauncher), FixedLauncherHash, StringComparison.OrdinalIgnoreCase))
+            {
+                log("The BattlEye archive did not contain Bohemia's Windows 11 launcher.");
+                return;
+            }
             foreach (string game in targets)
                 InstallBattlEyeFiles(sourceGame, battlEye, game, log);
 
@@ -853,21 +983,26 @@ namespace DayZModClassicPatcher
         static string ResolveFixArchive(Action<string> log)
         {
             string local = FindFixArchive();
-            if (Is7z(local))
+            if (IsBattlEyeFix(local))
                 return local;
             string bundled = ExtractBundledFix(log);
-            if (Is7z(bundled))
+            if (IsBattlEyeFix(bundled))
                 return bundled;
             string downloaded = DownloadBattlEyeFix(log);
-            if (Is7z(downloaded))
+            if (IsBattlEyeFix(downloaded))
                 return downloaded;
             return null;
+        }
+
+        static bool IsBattlEyeFix(string path)
+        {
+            return Is7z(path) && string.Equals(Sha256File(path), BattlEyeFixHash, StringComparison.OrdinalIgnoreCase);
         }
 
         static string ExtractBundledFix(Action<string> log)
         {
             string dest = Path.Combine(CacheFolder(), "arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z");
-            if (Is7z(dest))
+            if (IsBattlEyeFix(dest))
                 return dest;
             Assembly assembly = Assembly.GetExecutingAssembly();
             string resourceName = null;
@@ -938,6 +1073,65 @@ namespace DayZModClassicPatcher
             }
         }
 
+        static Dictionary<string, string> PackSums;
+
+        static void LoadPackSums()
+        {
+            PackSums = null;
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                var request = (HttpWebRequest)WebRequest.Create(DgoBase + "SHA256SUMS");
+                request.UserAgent = "DayZModClassicPatcher";
+                request.Timeout = 30000;
+                using (var response = (HttpWebResponse)request.GetResponse())
+                using (var reader = new StreamReader(response.GetResponseStream()))
+                {
+                    PackSums = ParsePackSums(reader.ReadToEnd());
+                }
+            }
+            catch (Exception)
+            {
+                PackSums = null;
+            }
+        }
+
+        static Dictionary<string, string> ParsePackSums(string text)
+        {
+            var sums = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(text))
+                return sums;
+            foreach (string raw in text.Replace("\r\n", "\n").Split('\n'))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal))
+                    continue;
+                int split = line.IndexOf(' ');
+                if (split <= 0)
+                    continue;
+                string hash = line.Substring(0, split).Trim();
+                string name = line.Substring(split).Trim().TrimStart('*').Replace('\\', '/');
+                if (hash.Length == 64 && name.Length > 0)
+                    sums[name] = hash;
+            }
+            return sums;
+        }
+
+        static string ExpectedPackHash(string name, string fallback)
+        {
+            string hash;
+            if (PackSums != null && PackSums.TryGetValue(name, out hash) && !string.IsNullOrEmpty(hash)
+                && !string.Equals(hash, fallback, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(name + " on GitHub does not match the pack hash built into this patcher.");
+            return fallback;
+        }
+
+        static void RequirePackHash(string path, string expected, string label)
+        {
+            if (string.IsNullOrEmpty(expected) || !string.Equals(Sha256File(path), expected, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(label + " did not match the published pack hash.");
+        }
+
         static string DownloadBattlEyeFix(Action<string> log)
         {
             string dest = Path.Combine(CacheFolder(), "arma2oa-BE_A2OA_v164_2024_Windows11_fix_v2.7z");
@@ -948,7 +1142,7 @@ namespace DayZModClassicPatcher
                     log("Downloading Bohemia's Windows 11 BattlEye fix.");
                     Download(BattlEyeFixUrl, dest, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
                 }
-                if (Is7z(dest))
+                if (IsBattlEyeFix(dest))
                     return dest;
                 try { if (File.Exists(dest)) File.Delete(dest); }
                 catch (Exception) { }
@@ -1084,9 +1278,11 @@ namespace DayZModClassicPatcher
                 return false;
             string pbo = FindNamed(modFolder, "dayz_code.pbo");
             string sign = FindNamed(modFolder, "dayz_code.pbo.DayZEpochDGO.bisign");
-            return pbo != null && sign != null
-                && new FileInfo(pbo).Length >= 30000000L
-                && new FileInfo(sign).Length >= 400L;
+            string mod = Path.Combine(modFolder, "mod.cpp");
+            return pbo != null && sign != null && File.Exists(mod)
+                && string.Equals(Sha256File(pbo), ExpectedPackHash("@DayZ_Epoch/addons/dayz_code.pbo", CodePboHash), StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Sha256File(sign), ExpectedPackHash("@DayZ_Epoch/addons/dayz_code.pbo.DayZEpochDGO.bisign", CodeSignHash), StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Sha256File(mod), ExpectedPackHash("@DayZ_Epoch/mod.cpp", ModCppHash), StringComparison.OrdinalIgnoreCase);
         }
 
         static bool HasOfficialClient(string modFolder)
@@ -1108,10 +1304,15 @@ namespace DayZModClassicPatcher
             {
                 string folder = Path.Combine(CacheFolder(), "dgo-epoch");
                 Directory.CreateDirectory(folder);
+                LoadPackSums();
                 string code = DownloadChanged(DgoBase + "%40DayZ_Epoch/addons/dayz_code.pbo", Path.Combine(folder, "dayz_code.pbo"), 30000000L, "dayz_code.pbo", log);
+                RequirePackHash(code, ExpectedPackHash("@DayZ_Epoch/addons/dayz_code.pbo", CodePboHash), "dayz_code.pbo");
                 string codeSign = DownloadChanged(DgoBase + "%40DayZ_Epoch/addons/dayz_code.pbo.DayZEpochDGO.bisign", Path.Combine(folder, "dayz_code.pbo.DayZEpochDGO.bisign"), 400L, "dayz_code.pbo.DayZEpochDGO.bisign", log);
+                RequirePackHash(codeSign, ExpectedPackHash("@DayZ_Epoch/addons/dayz_code.pbo.DayZEpochDGO.bisign", CodeSignHash), "dayz_code.pbo.DayZEpochDGO.bisign");
                 string key = DownloadChanged(DgoBase + "Keys/DayZEpochDGO.bikey", Path.Combine(folder, "DayZEpochDGO.bikey"), 100L, "DayZEpochDGO.bikey", log);
+                RequirePackHash(key, ExpectedPackHash("Keys/DayZEpochDGO.bikey", DgoKeyHash), "DayZEpochDGO.bikey");
                 string mod = DownloadChanged(DgoBase + "%40DayZ_Epoch/mod.cpp", Path.Combine(folder, "mod.cpp"), 40L, "mod.cpp", log);
+                RequirePackHash(mod, ExpectedPackHash("@DayZ_Epoch/mod.cpp", ModCppHash), "mod.cpp");
                 PlacePbo(Path.Combine(gameFolder, "@DayZ_Epoch"), "dayz_code.pbo", code, codeSign);
                 File.Copy(mod, Path.Combine(gameFolder, "@DayZ_Epoch", "mod.cpp"), true);
                 string keys = Path.Combine(gameFolder, "Keys");
@@ -1266,9 +1467,11 @@ namespace DayZModClassicPatcher
                     byte[] magic = new byte[6];
                     if (stream.Read(magic, 0, 6) != 6)
                         return false;
-                    return magic[0] == 0x37 && magic[1] == 0x7A && magic[2] == 0xBC
-                        && magic[3] == 0xAF && magic[4] == 0x27 && magic[5] == 0x1C;
+                    if (magic[0] != 0x37 || magic[1] != 0x7A || magic[2] != 0xBC
+                        || magic[3] != 0xAF || magic[4] != 0x27 || magic[5] != 0x1C)
+                        return false;
                 }
+                return string.Equals(Sha256File(path), EpochArchiveHash, StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception)
             {
@@ -1301,39 +1504,6 @@ namespace DayZModClassicPatcher
             }
 
             return archive;
-        }
-
-        static bool ExtractStockFiles(string seven, string archive, string destination)
-        {
-            if (!ExtractStockOnce(seven, archive, destination, true)
-                && FindNamed(destination, "dayz_code.pbo.DayZEpoch1071.bisign") == null)
-            {
-                ExtractStockOnce(seven, archive, destination, false);
-            }
-
-            return FindNamed(destination, "dayz_code.pbo") != null
-                && FindNamed(destination, "dayz_code.pbo.DayZEpoch1071.bisign") != null;
-        }
-
-        static bool ExtractStockOnce(string seven, string archive, string destination, bool password)
-        {
-            try
-            {
-                if (Directory.Exists(destination))
-                    Directory.Delete(destination, true);
-            }
-            catch (Exception)
-            {
-            }
-
-            Directory.CreateDirectory(destination);
-            string args = "x -y -r";
-            if (password)
-                args += " -p" + EpochArchivePassword;
-            args += " -o\"" + destination + "\" \"" + archive + "\"";
-            args += " \"*dayz_code.pbo\" \"*dayz_code.pbo.DayZEpoch1071.bisign\"";
-            int code = Run(seven, args, null, 2700000, false);
-            return code == 0 || code == 1;
         }
 
         static void DownloadEpoch(string url, string destination, Action<string> log)
@@ -1603,11 +1773,17 @@ namespace DayZModClassicPatcher
         {
             string move = epoch
                 ? "function Move-CorepatchFile($src, $dst) {\r\n"
-                    + "  if ((Test-Path -LiteralPath $src) -and -not (Test-Path -LiteralPath $dst)) {\r\n"
-                    + "    $dir = Split-Path -Parent $dst\r\n"
-                    + "    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }\r\n"
-                    + "    Move-Item -LiteralPath $src -Destination $dst\r\n"
+                    + "  if (-not (Test-Path -LiteralPath $src)) { return }\r\n"
+                    + "  $dir = Split-Path -Parent $dst\r\n"
+                    + "  if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }\r\n"
+                    + "  if (Test-Path -LiteralPath $dst) {\r\n"
+                    + "    $srcHash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash\r\n"
+                    + "    $dstHash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash\r\n"
+                    + "    if ($srcHash -eq $dstHash) { return }\r\n"
+                    + "    Copy-Item -LiteralPath $src -Destination $dst -Force\r\n"
+                    + "    return\r\n"
                     + "  }\r\n"
+                    + "  Move-Item -LiteralPath $src -Destination $dst\r\n"
                     + "}\r\n"
                     + "$oa = Split-Path -Parent $MyInvocation.MyCommand.Path\r\n"
                     + "$a2 = Join-Path (Split-Path -Parent $oa) 'Arma 2'\r\n"
@@ -1625,7 +1801,13 @@ namespace DayZModClassicPatcher
                     + "  Move-CorepatchFile (Join-Path $a2 $name) (Join-Path $a2Live $name)\r\n"
                     + "}\r\n"
                     + "if (-not (Test-Path -LiteralPath (Join-Path $oaLive 'corepatch.pbo'))) { exit 1 }\r\n"
-                : "function Move-CorepatchAside($live, $backup) {\r\n"
+                    + "if (-not (Test-Path -LiteralPath (Join-Path $oaLive 'corepatch.pbo.bi.bisign')) -and -not (Test-Path -LiteralPath (Join-Path $oaLive 'corepatch.pbo.bi2.bisign'))) { exit 1 }\r\n"
+                    + "$a2Pbo = Join-Path $a2Live 'corepatch_a2.pbo'\r\n"
+                    + "if (-not (Test-Path -LiteralPath $a2Pbo)) { $a2Pbo = Join-Path $a2 'corepatch_a2.pbo' }\r\n"
+                    + "if ((Test-Path -LiteralPath $a2Pbo) -and -not (Test-Path -LiteralPath ($a2Pbo + '.bi.bisign')) -and -not (Test-Path -LiteralPath ($a2Pbo + '.bi2.bisign'))) { exit 1 }\r\n"
+                : "$ErrorActionPreference = 'Stop'\r\n"
+                    + "if (Get-Process -Name ArmA2OA,ArmA2OA_BE,arma2 -ErrorAction SilentlyContinue) { exit 1 }\r\n"
+                    + "function Move-CorepatchAside($live, $backup) {\r\n"
                     + "  if (Test-Path -LiteralPath $live) {\r\n"
                     + "    $dir = Split-Path -Parent $backup\r\n"
                     + "    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }\r\n"

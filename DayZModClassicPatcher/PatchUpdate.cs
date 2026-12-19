@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -32,6 +34,7 @@ namespace DayZModClassicPatcher
             internal string Tag;
             internal string Url;
             internal long Size;
+            internal string Hash;
         }
 
         internal static Offer FindNewer()
@@ -57,6 +60,7 @@ namespace DayZModClassicPatcher
 
             string url = null;
             long size = 0;
+            string hash = null;
             foreach (object item in assets)
             {
                 var asset = item as Dictionary<string, object>;
@@ -66,6 +70,7 @@ namespace DayZModClassicPatcher
                     continue;
                 url = asset["browser_download_url"] as string;
                 size = AsLong(asset.ContainsKey("size") ? asset["size"] : null);
+                hash = DigestHash(asset.ContainsKey("digest") ? asset["digest"] as string : null);
                 break;
             }
 
@@ -81,7 +86,7 @@ namespace DayZModClassicPatcher
             string local = FileVersionInfo.GetVersionInfo(Application.ExecutablePath).FileVersion;
             if (!IsNewer(tag, local))
                 return null;
-            return new Offer { Tag = tag, Url = url, Size = size };
+            return new Offer { Tag = tag, Url = url, Size = size, Hash = hash };
         }
 
         internal static string Download(Offer offer)
@@ -130,6 +135,12 @@ namespace DayZModClassicPatcher
             {
                 TryDelete(part);
                 throw new InvalidOperationException("The downloaded patcher was " + (downloaded ?? "unversioned") + " instead of " + offer.Tag + ".");
+            }
+
+            if (!string.IsNullOrEmpty(offer.Hash) && !string.Equals(Sha256File(part), offer.Hash, StringComparison.OrdinalIgnoreCase))
+            {
+                TryDelete(part);
+                throw new InvalidOperationException("The downloaded patcher did not match the GitHub release hash.");
             }
 
             TryDelete(destination);
@@ -255,6 +266,29 @@ namespace DayZModClassicPatcher
             long parsed;
             long.TryParse(Convert.ToString(value), out parsed);
             return parsed;
+        }
+
+        static string DigestHash(string digest)
+        {
+            if (string.IsNullOrWhiteSpace(digest))
+                return null;
+            string value = digest.Trim();
+            if (value.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                value = value.Substring(7);
+            return value.Length == 64 ? value : null;
+        }
+
+        static string Sha256File(string path)
+        {
+            using (SHA256 sha = SHA256.Create())
+            using (FileStream stream = File.OpenRead(path))
+            {
+                byte[] hash = sha.ComputeHash(stream);
+                var text = new StringBuilder(hash.Length * 2);
+                foreach (byte value in hash)
+                    text.Append(value.ToString("x2"));
+                return text.ToString();
+            }
         }
 
         static void TryDelete(string path)
