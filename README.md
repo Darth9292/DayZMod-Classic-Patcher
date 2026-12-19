@@ -2,7 +2,7 @@
 
 A small Windows program that applies the usual fixes for Arma 2 DayZ Mod and DayZ Epoch. Download [DayZModClassicPatcher.exe](https://github.com/Darth9292/DayZMod-Classic-Patcher/releases/latest).
 
-The Epoch pack this program installs is [DayZ Epoch DGO Edition](https://github.com/Darth9292/DayZ-Epoch-DGO-Edition). **DGO Epoch** downloads the signed 1.0.7.3 files from that repository. A dedicated server for that pack is started from [WindowsGSM DGO Edition](https://github.com/Darth9292/WindowsGSM-DGO-Edition).
+The Epoch pack this program installs is [DayZ Epoch DGO Edition](https://github.com/Darth9292/DayZ-Epoch-DGO-Edition). **DGO Epoch** downloads the signed 1.0.7.3 files from that repository. A dedicated server for that pack is started from [WindowsGSM DGO Edition](https://github.com/Darth9292/WindowsGSM-DGO-Edition). Cursor, OpenAI Codex, or another MCP client can manage that WindowsGSM install. AI agents should read `AI-MCP.md` in that repository, or call `read_guide`.
 
 You still install the games yourself in Steam:
 
