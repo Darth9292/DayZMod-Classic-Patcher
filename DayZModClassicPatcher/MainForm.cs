@@ -36,7 +36,7 @@ namespace DayZModClassicPatcher
                 Dock = DockStyle.Top,
                 Height = 112,
                 Padding = new Padding(12, 12, 12, 0),
-                Text = "Install Arma 2, Operation Arrowhead, and the free DayZ Mod in Steam. DGO Epoch installs the DayZ Epoch 1.0.7.1 client, then replaces dayz_code.pbo with the DGO Edition pack. The button fixes the game and puts a shortcut for each game on the desktop."
+                Text = "Install Arma 2, Operation Arrowhead, and the free DayZ Mod in Steam. DGO Epoch installs the DayZ Epoch 1.0.7.1 client, then replaces dayz_code.pbo with the DGO Edition 1.0.7.2 pack. The button fixes the game and puts a shortcut for each game on the desktop."
             };
             var wiki = new LinkLabel
             {
