@@ -83,6 +83,9 @@ namespace DayZModClassicPatcher
                 && !parsed.Host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The patcher download address was not accepted.");
 
+            if (string.IsNullOrWhiteSpace(hash))
+                throw new InvalidOperationException("The latest patcher release did not include a GitHub hash.");
+
             string local = FileVersionInfo.GetVersionInfo(Application.ExecutablePath).FileVersion;
             if (!IsNewer(tag, local))
                 return null;
@@ -137,7 +140,7 @@ namespace DayZModClassicPatcher
                 throw new InvalidOperationException("The downloaded patcher was " + (downloaded ?? "unversioned") + " instead of " + offer.Tag + ".");
             }
 
-            if (!string.IsNullOrEmpty(offer.Hash) && !string.Equals(Sha256File(part), offer.Hash, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(offer.Hash) || !string.Equals(Sha256File(part), offer.Hash, StringComparison.OrdinalIgnoreCase))
             {
                 TryDelete(part);
                 throw new InvalidOperationException("The downloaded patcher did not match the GitHub release hash.");

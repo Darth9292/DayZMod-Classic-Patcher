@@ -289,6 +289,7 @@ namespace DayZModClassicPatcher
             if (epoch)
             {
                 string epochMod = Path.Combine(folder, "@DayZ_Epoch");
+                LoadPackSums();
                 if (HasDgoClient(epochMod))
                     log("This launch uses the DGO Edition pack.");
                 else if (HasOfficialClient(epochMod))
